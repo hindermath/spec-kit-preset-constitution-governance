@@ -98,7 +98,7 @@ def context_from(path):
         if not SHA.fullmatch(str(parent.get("sha256", ""))) or not COMMIT.fullmatch(str(parent.get("commit", ""))):
             fail("parent hash and commit required", "NeedsClarification")
         parent_path = Path(parent["path"])
-        if has_link_component(parent_path):
+        if parent_path.name != "constitution.md" or has_link_component(parent_path):
             fail("parent path traverses a symlink")
         parent_bytes = safe_file(parent_path)
         if parent_bytes is None or digest(parent_bytes) != parent["sha256"]:
@@ -106,12 +106,15 @@ def context_from(path):
         try:
             head = subprocess.run(["git", "-C", str(parent_path.parent), "rev-parse", "HEAD"],
                                   text=True, capture_output=True, check=True).stdout.strip()
-            tracked = subprocess.run(["git", "-C", str(parent_path.parent), "show",
-                                      f"{parent['commit']}:constitution.md"],
-                                     capture_output=True, check=True).stdout
+            committed_blob = subprocess.run(["git", "-C", str(parent_path.parent), "rev-parse",
+                                             f"{parent['commit']}:constitution.md"],
+                                            text=True, capture_output=True, check=True).stdout.strip()
+            worktree_blob = subprocess.run(["git", "-C", str(parent_path.parent), "hash-object",
+                                            "--path=constitution.md", "constitution.md"],
+                                           text=True, capture_output=True, check=True).stdout.strip()
         except (OSError, subprocess.CalledProcessError):
             fail("parent commit is not available in its repository")
-        if head != parent["commit"] or tracked != parent_bytes:
+        if head != parent["commit"] or committed_blob != worktree_blob:
             fail("parent HEAD or committed bytes do not match binding")
     elif obj.get("parent"):
         fail("level 0 cannot declare a parent")
