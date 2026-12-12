@@ -7,5 +7,6 @@ Passes arguments unchanged to the shared Python validator.
 #>
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-& python (Join-Path $PSScriptRoot 'constitution_governance.py') @args
+$PythonCommand = if ($IsWindows) { 'python' } else { 'python3' }
+& $PythonCommand (Join-Path $PSScriptRoot 'constitution_governance.py') @args
 exit $LASTEXITCODE

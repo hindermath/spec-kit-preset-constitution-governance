@@ -202,7 +202,8 @@ def apply_pair(repo, data, current):
             parent = (repo / relative).parent
             safe_directory(parent)
             fd, name = tempfile.mkstemp(prefix=".constitution-governance-", dir=parent)
-            os.fchmod(fd, 0o600)
+            if hasattr(os, "fchmod"):
+                os.fchmod(fd, 0o600)
             with os.fdopen(fd, "wb") as stream:
                 stream.write(data)
                 stream.flush()

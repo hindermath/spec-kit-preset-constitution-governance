@@ -36,6 +36,8 @@ class ConstitutionTests(unittest.TestCase):
         proc = subprocess.run([sys.executable, str(ENGINE), operation,
             "--repo", str(self.repo), "--context", str(self.context), *extra],
             text=True, capture_output=True)
+        if not proc.stdout:
+            self.fail(f"validator emitted no JSON: {proc.stderr}")
         return proc, json.loads(proc.stdout)
 
     def make_parent(self):
@@ -70,7 +72,7 @@ class ConstitutionTests(unittest.TestCase):
         p, j = self.run_engine("create", "--candidate", str(self.candidate))
         self.assertEqual(j["result"], "Blocked")
         p, j = self.run_engine("status")
-        self.assertEqual(j["result"], "NeedsClarification")
+        self.assertEqual(j["result"], "NeedsClarification", j)
 
     def test_different_mirrors_and_interrupted_operation_are_detected(self):
         (self.repo / "constitution.md").write_bytes(self.candidate.read_bytes())
@@ -111,7 +113,7 @@ class ConstitutionTests(unittest.TestCase):
             "sha256": hashlib.sha256(parent.read_bytes()).hexdigest(), "commit": commit}
         self.context.write_text(json.dumps(data))
         p, j = self.run_engine("create", "--candidate", str(self.candidate))
-        self.assertEqual(j["result"], "Pass", p.stderr)
+        self.assertEqual(j["result"], "Pass", j)
         data["parent"]["sha256"] = "0" * 64
         self.context.write_text(json.dumps(data))
         p, j = self.run_engine("create", "--candidate", str(self.candidate))
@@ -141,7 +143,7 @@ class ConstitutionTests(unittest.TestCase):
         self.context.write_text(json.dumps(data))
         self.candidate.write_text(self.candidate.read_text().replace("MUST", "SHOULD"))
         p, j = self.run_engine("create", "--candidate", str(self.candidate))
-        self.assertEqual(j["result"], "NeedsClarification")
+        self.assertEqual(j["result"], "NeedsClarification", j)
 
     def test_external_level_two_requires_facts_and_parent(self):
         parent, commit = self.make_parent()
@@ -151,7 +153,7 @@ class ConstitutionTests(unittest.TestCase):
             "commit": commit})
         self.context.write_text(json.dumps(data))
         _, j = self.run_engine("create", "--candidate", str(self.candidate))
-        self.assertEqual(j["result"], "NeedsClarification")
+        self.assertEqual(j["result"], "NeedsClarification", j)
         data["projectFacts"] = {key: "Explicit project evidence" for key in (
             "runtime", "build", "test", "documentationAndA11y", "security", "agentSurfaces")}
         self.context.write_text(json.dumps(data))
