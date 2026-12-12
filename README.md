@@ -83,6 +83,8 @@ Push, Merge, Home Sync, Flottenrollout oder Community-Einreichung folgt aus
 der Installation. Siehe [Security](SECURITY.md) und
 [Bedrohungsmodell](docs/threat-model.md).
 Die CLI-Referenz steht in [der Manpage](docs/constitution-governance.1).
+Die [Sicherheits-Anwendbarkeit](docs/security-applicability.md) grenzt
+Produkt und Entwicklungsinfrastruktur ab.
 
 *Unknown levels, parent sources and rule strength require human input. An
 active Charter configuration blocks writes. A hard crash requires manual

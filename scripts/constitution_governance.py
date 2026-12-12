@@ -57,6 +57,8 @@ def safe_file(path):
 def safe_directory(path):
     if has_link_component(path) or not path.is_dir():
         fail(f"unsafe directory: {path}")
+    if os.name != "nt" and path.stat().st_mode & 0o022:
+        fail(f"directory allows group or other writes: {path}", "NeedsClarification")
 
 
 def has_link_component(path):
