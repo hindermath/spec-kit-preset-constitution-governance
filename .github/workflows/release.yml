@@ -1,0 +1,39 @@
+name: Release preset
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate source
+        run: |
+          git fetch origin main
+          git merge-base --is-ancestor HEAD origin/main
+          python -m unittest discover -s tests -v
+          python scripts/check_manifest.py
+          bash -n scripts/constitution-governance.sh
+      - name: Build source archive and SBOM
+        run: |
+          mkdir -p dist
+          python scripts/build_release_evidence.py dist/constitution-governance-v0.1.0.spdx.json
+          git archive --format=zip --prefix=constitution-governance-v0.1.0/ HEAD > dist/constitution-governance-v0.1.0.zip
+          sha256sum dist/* > dist/SHA256SUMS
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/constitution-governance-v0.1.0.zip
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "$GITHUB_REF_NAME" --notes "Constitution Governance preset v0.1.0 with source SBOM and build provenance."

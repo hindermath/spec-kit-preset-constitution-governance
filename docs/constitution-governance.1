@@ -1,0 +1,29 @@
+.TH CONSTITUTION-GOVERNANCE 1 "2026-12-12" "v0.1.0" "Constitution Governance"
+.SH NAME
+constitution-governance \- create, review, update and inspect a bound constitution pair
+.SH SYNOPSIS
+.B constitution-governance.sh
+.I create|review|update|status
+.B --repo
+.I ABSOLUTE_PATH
+.B --context
+.I JSON_PATH
+.RI [ --level0-root " ABSOLUTE_PATH" ]
+.RI [ --candidate " MARKDOWN_PATH" ]
+.RI [ --apply " --approved-sha256 HASH --approved-preview-sha256 HASH" ]
+.RI [ --expected-sha256 " HASH" ]
+.SH DESCRIPTION
+DE: Create und Update zeigen zuerst eine schreibfreie Vorschau. Apply erfordert
+den freigegebenen SHA-256 des Kandidaten. Level 1/2 benoetigen einen separat
+gewaehlten Level-0-Quellklon mit committed Registry. Review und Status sind
+schreibfrei. Ein haengengebliebener Lock erfordert manuelle Pruefung.
+.PP
+EN: Create and Update preview without writing. Apply requires the approved
+candidate SHA-256. Levels 1/2 require a separately selected trusted Level-0
+checkout with a committed registry. Review and Status are read-only. A stale
+lock requires manual inspection.
+.SH EXIT STATUS
+0 means Pass; 1 means Blocked or NeedsClarification. JSON schemaVersion 1.0
+is written to standard output.
+.SH SEE ALSO
+README.md, SECURITY.md, docs/threat-model.md
