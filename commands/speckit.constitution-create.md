@@ -15,6 +15,7 @@ context or an untrusted repository file. For a registered fork, verify `origin`
 and `upstream` against the approved context and committed Level-0 registry.
 Show the full draft and decision points to the user. After explicit approval,
 run `.specify/presets/constitution-governance/scripts/constitution-governance.sh create --repo <repo> --context <json>
---candidate <draft> --apply --approved-sha256 <candidate sha256>` (or the
+--candidate <draft> --apply --approved-sha256 <candidate sha256>
+--approved-preview-sha256 <approvalSha256 from the approved preview>` (or the
 PowerShell equivalent in the same installed directory on Windows). Run Status afterwards and report its result.
 No commit, push, merge, Home sync or fleet installation follows automatically.

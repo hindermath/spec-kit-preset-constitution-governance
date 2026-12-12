@@ -36,6 +36,16 @@ class ConstitutionTests(unittest.TestCase):
         }), encoding="utf-8")
 
     def run_engine(self, operation, *extra):
+        if "--apply" in extra and "--approved-preview-sha256" not in extra:
+            preview = list(extra)
+            preview.remove("--apply")
+            for flag in ("--approved-sha256", "--expected-sha256"):
+                if flag in preview:
+                    offset = preview.index(flag)
+                    del preview[offset:offset + 2]
+            _, preview_json = self.run_engine(operation, *preview)
+            if "approvalSha256" in preview_json:
+                extra += ("--approved-preview-sha256", preview_json["approvalSha256"])
         trusted = ["--level0-root", str(self.level0_root)] if self.level0_root else []
         proc = subprocess.run([sys.executable, str(ENGINE), operation,
             "--repo", str(self.repo), "--context", str(self.context), *trusted, *extra],
@@ -233,6 +243,19 @@ class ConstitutionTests(unittest.TestCase):
         self.context.write_text("[]")
         _, j = self.run_engine("create", "--candidate", str(self.candidate))
         self.assertEqual(j["result"], "NeedsClarification")
+
+    def test_apply_requires_exact_approved_preview_context(self):
+        _, preview = self.run_engine("create", "--candidate", str(self.candidate))
+        original_approval = preview["approvalSha256"]
+        data = json.loads(self.context.read_text())
+        data["audience"] = "Different audience"
+        self.context.write_text(json.dumps(data))
+        sha = hashlib.sha256(self.candidate.read_bytes()).hexdigest()
+        _, result = self.run_engine("create", "--candidate", str(self.candidate), "--apply",
+                                    "--approved-sha256", sha,
+                                    "--approved-preview-sha256", original_approval)
+        self.assertEqual(result["result"], "Blocked", result)
+        self.assertFalse((self.repo / "constitution.md").exists())
 
     def test_installed_addendum_rules_are_required_and_bound(self):
         preset = self.repo / ".specify/presets/example"

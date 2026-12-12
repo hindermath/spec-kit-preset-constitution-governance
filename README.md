@@ -42,14 +42,16 @@ secret-scan hook with the same command; it requires `gitleaks`.
 4. Vorschau: `bash .specify/presets/constitution-governance/scripts/constitution-governance.sh
    create --repo /abs/repo --context context.json --candidate draft.md`
    (fuer Level 1/2 mit `--level0-root /abs/level0`).
-5. Nach ausdruecklicher Freigabe mit `--apply --approved-sha256 HASH` ausfuehren.
+5. Nach ausdruecklicher Freigabe mit `--apply --approved-sha256 KANDIDAT_HASH
+   --approved-preview-sha256 VORSCHAU_HASH` ausfuehren. Der zweite Hash aus
+   `approvalSha256` bindet Kontext, Parent, Registry und Addenda der Vorschau.
    Auf Windows `pwsh -File scripts/constitution-governance.ps1` mit denselben
    Argumenten nutzen.
 6. `status` und `review` lesen; Update erfordert zusaetzlich
    `--expected-sha256` des aktuellen Root-Dokuments und eine hoehere Version.
 
 *Collect explicit context, resolve installed addenda, draft a complete
-bilingual candidate, preview, approve its exact hash, apply, then run Status
+bilingual candidate, preview, approve its candidate and preview hashes, apply, then run Status
 and Review. Update additionally requires the existing root hash and a version
 increase. For Levels 1 and 2, select a trusted Level-0 checkout separately;
 its committed fleet registry binds the repository path, origin and fork

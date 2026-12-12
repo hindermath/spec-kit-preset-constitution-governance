@@ -193,6 +193,7 @@ def context_from(path, repo, level0_root):
         needed = ("runtime", "build", "test", "documentationAndA11y", "security", "agentSurfaces")
         if not isinstance(facts, dict) or any(not isinstance(facts.get(k), str) or not facts[k].strip() for k in needed):
             fail("level 2 project facts incomplete", "NeedsClarification")
+    obj["_contextSha256"] = digest(data)
     return obj
 
 
@@ -293,7 +294,7 @@ def installed_addenda(repo):
     return found
 
 
-def apply_pair(repo, data, current):
+def apply_pair(repo, data, current, preflight=None):
     lock = repo / ".specify/.constitution-governance.lock"
     if lock.exists() or lock.is_symlink():
         fail("prior or concurrent operation requires inspection", "NeedsClarification")
@@ -308,6 +309,8 @@ def apply_pair(repo, data, current):
         observed = pair(repo)
         if observed != current:
             fail("files changed after preview")
+        if preflight:
+            preflight()
         for i, relative in enumerate((ROOT, MIRROR)):
             parent = (repo / relative).parent
             safe_directory(parent)
@@ -321,6 +324,8 @@ def apply_pair(repo, data, current):
             staged.append(Path(name))
         for i, relative in enumerate((ROOT, MIRROR)):
             target = repo / relative
+            if preflight:
+                preflight()
             if current[i] is not None:
                 backup = lock / f"backup-{i}"
                 backup.write_bytes(current[i])
@@ -360,6 +365,7 @@ def main():
     parser.add_argument("--candidate", type=Path)
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--approved-sha256")
+    parser.add_argument("--approved-preview-sha256")
     parser.add_argument("--expected-sha256")
     args = parser.parse_args()
     result = {"schemaVersion": "1.0", "operation": args.operation.title(), "result": "Blocked",
@@ -370,7 +376,7 @@ def main():
         repo = args.repo
         ctx = context_from(args.context, repo, args.level0_root)
         result.update(level=ctx["level"], repositoryMode=ctx["repositoryMode"], parent=ctx.get("parent"),
-                      registration=ctx.get("verifiedRegistration"))
+                      registration=ctx.get("verifiedRegistration"), contextSha256=ctx["_contextSha256"])
         root, memory = pair(repo)
         result["rootSha256"] = digest(root) if root is not None else None
         result["memorySha256"] = digest(memory) if memory is not None else None
@@ -402,16 +408,26 @@ def main():
                 if new_version <= old_version:
                     fail("version must increase")
             result["candidateSha256"] = digest(candidate)
+            result["approvalSha256"] = digest((ctx["_contextSha256"] + digest(candidate) +
+                                                digest(marker(ctx))).encode("ascii"))
             result["plannedPaths"] = [str(ROOT), str(MIRROR)]
             if args.apply:
                 if not SHA.fullmatch(args.approved_sha256 or "") or args.approved_sha256 != digest(candidate):
                     fail("approved candidate hash mismatch")
+                if args.approved_preview_sha256 != result["approvalSha256"]:
+                    fail("approved preview binding mismatch")
                 if args.operation == "update" and args.expected_sha256 != digest(root):
                     fail("current constitution hash mismatch")
                 if ctx["level"] > 0 and digest(safe_file(Path(ctx["parent"]["path"]))) != ctx["parent"]["sha256"]:
                     fail("parent changed before apply")
                 payload = candidate.rstrip(b"\n") + b"\n\n" + marker(ctx)
-                apply_pair(repo, payload, (root, memory))
+                def preflight():
+                    observed = context_from(args.context, repo, args.level0_root)
+                    if observed != {key: value for key, value in ctx.items() if key != "addenda"}:
+                        fail("context or registration changed during apply")
+                    if installed_addenda(repo) != ctx["addenda"]:
+                        fail("installed addenda changed during apply")
+                apply_pair(repo, payload, (root, memory), preflight)
                 result["changedPaths"] = result["plannedPaths"]
                 result["rootSha256"] = result["memorySha256"] = digest(payload)
         elif args.apply or args.candidate:
