@@ -303,6 +303,7 @@ def apply_pair(repo, data, current):
         fail("concurrent operation", "NeedsClarification")
     staged = []
     replaced = []
+    cleanup_lock = True
     try:
         observed = pair(repo)
         if observed != current:
@@ -331,17 +332,22 @@ def apply_pair(repo, data, current):
         if pair(repo) != (data, data):
             fail("post-write mirror mismatch")
     except Exception:
-        for i in reversed(replaced):
-            target = repo / (ROOT, MIRROR)[i]
-            if current[i] is None:
-                target.unlink(missing_ok=True)
-            else:
-                os.replace(lock / f"backup-{i}", target)
+        try:
+            for i in reversed(replaced):
+                target = repo / (ROOT, MIRROR)[i]
+                if current[i] is None:
+                    target.unlink(missing_ok=True)
+                else:
+                    os.replace(lock / f"backup-{i}", target)
+        except Exception:
+            cleanup_lock = False
+            raise
         raise
     finally:
         for staged_file in staged:
             staged_file.unlink(missing_ok=True)
-        shutil.rmtree(lock)
+        if cleanup_lock:
+            shutil.rmtree(lock)
 
 
 def main():
@@ -371,8 +377,8 @@ def main():
         ctx["addenda"] = installed_addenda(repo)
         result["installedAddenda"] = [{"presetId": entry["presetId"], "sha256": entry["sha256"]}
                                       for entry in ctx["addenda"]]
-        charter = repo / ".specify/charter/config.yml"
-        if charter.exists() and args.operation in ("create", "update"):
+        charter = repo / ".specify/charter"
+        if (charter.exists() or charter.is_symlink()) and args.operation in ("create", "update"):
             fail("active Charter writer detected", "NeedsClarification")
         if args.operation == "create" and (root is not None or memory is not None):
             fail("constitution already exists; use review or update")

@@ -1,4 +1,5 @@
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -6,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ENGINE = Path(__file__).resolve().parents[1] / "scripts" / "constitution_governance.py"
 
@@ -116,6 +118,24 @@ class ConstitutionTests(unittest.TestCase):
                                "--apply", "--approved-sha256", sha)
         self.assertEqual(j["result"], "NeedsClarification")
         self.assertFalse((self.repo / "constitution.md").exists())
+
+    def test_second_replace_failure_rolls_back_first_file(self):
+        spec = importlib.util.spec_from_file_location("constitution_governance", ENGINE)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        replace = module.os.replace
+
+        def fail_second(source, target):
+            if Path(target) == self.repo / ".specify/memory/constitution.md":
+                raise OSError("simulated second replacement failure")
+            return replace(source, target)
+
+        with mock.patch.object(module.os, "replace", side_effect=fail_second):
+            with self.assertRaises(OSError):
+                module.apply_pair(self.repo, b"complete\n", (None, None))
+        self.assertFalse((self.repo / "constitution.md").exists())
+        self.assertFalse((self.repo / ".specify/memory/constitution.md").exists())
+        self.assertFalse((self.repo / ".specify/.constitution-governance.lock").exists())
 
     def test_charter_blocks_create(self):
         (self.repo / ".specify/charter").mkdir()

@@ -20,6 +20,9 @@ specify preset resolve constitution-governance-draft
 
 The tag URL becomes valid only after the release. During development, install
 from an isolated source checkout or its candidate archive.
+Der optionale lokale Secret-Scan-Hook wird mit `git config core.hooksPath
+.githooks` aktiviert und benoetigt `gitleaks`. / Enable the optional local
+secret-scan hook with the same command; it requires `gitleaks`.
 
 ## Ablauf / Workflow
 
@@ -77,6 +80,7 @@ hinterlassen; dann Status und Dateiintegritaet manuell pruefen. Kein Commit,
 Push, Merge, Home Sync, Flottenrollout oder Community-Einreichung folgt aus
 der Installation. Siehe [Security](SECURITY.md) und
 [Bedrohungsmodell](docs/threat-model.md).
+Die CLI-Referenz steht in [der Manpage](docs/constitution-governance.1).
 
 *Unknown levels, parent sources and rule strength require human input. An
 active Charter configuration blocks writes. A hard crash requires manual

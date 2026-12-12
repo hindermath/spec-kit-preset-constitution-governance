@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+"""Build a source SBOM from the exact committed preset tree."""
+import datetime as dt
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+VERSION = "0.1.0"
+
+
+def git(*args):
+    return subprocess.run(["git", "-C", str(ROOT), *args], check=True,
+                          capture_output=True).stdout
+
+
+def main():
+    if len(sys.argv) != 2:
+        raise SystemExit("usage: build_release_evidence.py OUTPUT.json")
+    commit = git("rev-parse", "HEAD").decode().strip()
+    tag = git("describe", "--tags", "--exact-match").decode().strip()
+    if tag != f"v{VERSION}" or git("rev-parse", f"{tag}^{{commit}}").decode().strip() != commit:
+        raise SystemExit("HEAD must be the immutable v0.1.0 tag")
+    created = dt.datetime.fromtimestamp(int(git("show", "-s", "--format=%ct", "HEAD")),
+                                        dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    paths = [p.decode() for p in git("ls-files", "-z").split(b"\0") if p]
+    files = []
+    relationships = [{"spdxElementId": "SPDXRef-DOCUMENT", "relatedSpdxElement": "SPDXRef-Package",
+                      "relationshipType": "DESCRIBES"}]
+    for index, name in enumerate(paths):
+        content = git("show", f"HEAD:{name}")
+        file_id = f"SPDXRef-File-{index + 1}"
+        files.append({"fileName": f"./{name}", "SPDXID": file_id,
+                      "checksums": [{"algorithm": "SHA256", "checksumValue": hashlib.sha256(content).hexdigest()}],
+                      "licenseConcluded": "NOASSERTION", "copyrightText": "NOASSERTION"})
+        relationships.append({"spdxElementId": "SPDXRef-Package", "relatedSpdxElement": file_id,
+                              "relationshipType": "CONTAINS"})
+    document = {"spdxVersion": "SPDX-2.3", "dataLicense": "CC0-1.0", "SPDXID": "SPDXRef-DOCUMENT",
+                "name": f"constitution-governance-v{VERSION}",
+                "documentNamespace": f"https://github.com/hindermath/spec-kit-preset-constitution-governance/releases/tag/{tag}#commit-{commit}",
+                "creationInfo": {"created": created, "creators": ["Tool: build_release_evidence.py-v1"]},
+                "packages": [{"name": "constitution-governance", "SPDXID": "SPDXRef-Package",
+                              "versionInfo": VERSION, "downloadLocation": "NOASSERTION",
+                              "filesAnalyzed": True, "licenseConcluded": "MIT", "licenseDeclared": "MIT",
+                              "copyrightText": "NOASSERTION"}],
+                "files": files, "relationships": relationships}
+    destination = Path(sys.argv[1])
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print(f"SPDX files: {len(files)} at {commit}")
+
+
+if __name__ == "__main__":
+    main()
