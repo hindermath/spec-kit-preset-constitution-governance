@@ -59,6 +59,15 @@ def safe_directory(path):
         fail(f"unsafe directory: {path}")
 
 
+def has_link_component(path):
+    if ".." in path.parts:
+        return True
+    for component in (path, *path.parents):
+        if component.is_symlink() or (hasattr(component, "is_junction") and component.is_junction()):
+            return True
+    return False
+
+
 def context_from(path):
     data = safe_file(path)
     if data is None:
@@ -67,6 +76,8 @@ def context_from(path):
         obj = json.loads(data)
     except (UnicodeError, json.JSONDecodeError):
         fail("context is not UTF-8 JSON")
+    if not isinstance(obj, dict):
+        fail("context must be a JSON object", "NeedsClarification")
     if obj.get("schemaVersion") != "1.0" or obj.get("level") not in (0, 1, 2):
         fail("invalid context schema or level", "NeedsClarification")
     if obj.get("repositoryMode") not in ("ManagedHierarchy", "ExternalRegistered"):
@@ -87,7 +98,7 @@ def context_from(path):
         if not SHA.fullmatch(str(parent.get("sha256", ""))) or not COMMIT.fullmatch(str(parent.get("commit", ""))):
             fail("parent hash and commit required", "NeedsClarification")
         parent_path = Path(parent["path"])
-        if parent_path.resolve() != parent_path:
+        if has_link_component(parent_path):
             fail("parent path traverses a symlink")
         parent_bytes = safe_file(parent_path)
         if parent_bytes is None or digest(parent_bytes) != parent["sha256"]:
@@ -133,7 +144,10 @@ def validate_candidate(data, ctx):
     if dates[0].isoformat() != ctx["ratified"] or dates[1] < dates[0]:
         fail("constitution dates conflict with context")
     if ctx["level"] > 0:
-        parent_text = safe_file(Path(ctx["parent"]["path"])).decode("utf-8")
+        try:
+            parent_text = safe_file(Path(ctx["parent"]["path"])).decode("utf-8")
+        except UnicodeError:
+            fail("parent is not UTF-8")
         required = [line.strip() for line in parent_text.splitlines()
                     if re.search(r"\bMUST\b", line)]
         missing = [line for line in required if line not in text]
@@ -233,10 +247,8 @@ def main():
     result = {"schemaVersion": "1.0", "operation": args.operation.title(), "result": "Blocked",
               "changedPaths": [], "plannedPaths": [], "issues": []}
     try:
-        if not args.repo.is_absolute() or args.repo.is_symlink():
+        if not args.repo.is_absolute() or has_link_component(args.repo):
             fail("absolute, non-symlink repository path required")
-        if args.repo.resolve() != args.repo:
-            fail("repository path traverses a symlink")
         repo = args.repo
         ctx = context_from(args.context)
         result.update(level=ctx["level"], repositoryMode=ctx["repositoryMode"], parent=ctx.get("parent"))

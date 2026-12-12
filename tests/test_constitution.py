@@ -72,6 +72,20 @@ class ConstitutionTests(unittest.TestCase):
         p, j = self.run_engine("status")
         self.assertEqual(j["result"], "NeedsClarification")
 
+    def test_different_mirrors_and_interrupted_operation_are_detected(self):
+        (self.repo / "constitution.md").write_bytes(self.candidate.read_bytes())
+        (self.repo / ".specify/memory/constitution.md").write_text("different")
+        _, j = self.run_engine("review")
+        self.assertEqual(j["result"], "NeedsClarification")
+        (self.repo / "constitution.md").unlink()
+        (self.repo / ".specify/memory/constitution.md").unlink()
+        (self.repo / ".specify/.constitution-governance.lock").mkdir()
+        sha = hashlib.sha256(self.candidate.read_bytes()).hexdigest()
+        _, j = self.run_engine("create", "--candidate", str(self.candidate),
+                               "--apply", "--approved-sha256", sha)
+        self.assertEqual(j["result"], "NeedsClarification")
+        self.assertFalse((self.repo / "constitution.md").exists())
+
     def test_charter_blocks_create(self):
         (self.repo / ".specify/charter").mkdir()
         (self.repo / ".specify/charter/config.yml").write_text("registry: .charter\n")
@@ -128,6 +142,41 @@ class ConstitutionTests(unittest.TestCase):
         self.candidate.write_text(self.candidate.read_text().replace("MUST", "SHOULD"))
         p, j = self.run_engine("create", "--candidate", str(self.candidate))
         self.assertEqual(j["result"], "NeedsClarification")
+
+    def test_external_level_two_requires_facts_and_parent(self):
+        parent, commit = self.make_parent()
+        data = json.loads(self.context.read_text())
+        data.update(level=2, repositoryMode="ExternalRegistered", parent={
+            "path": str(parent), "sha256": hashlib.sha256(parent.read_bytes()).hexdigest(),
+            "commit": commit})
+        self.context.write_text(json.dumps(data))
+        _, j = self.run_engine("create", "--candidate", str(self.candidate))
+        self.assertEqual(j["result"], "NeedsClarification")
+        data["projectFacts"] = {key: "Explicit project evidence" for key in (
+            "runtime", "build", "test", "documentationAndA11y", "security", "agentSurfaces")}
+        self.context.write_text(json.dumps(data))
+        _, j = self.run_engine("create", "--candidate", str(self.candidate))
+        self.assertEqual(j["result"], "Pass", j)
+
+    def test_invalid_context_returns_structured_result(self):
+        self.context.write_text("[]")
+        _, j = self.run_engine("create", "--candidate", str(self.candidate))
+        self.assertEqual(j["result"], "NeedsClarification")
+
+    def test_read_only_modes_leave_repo_and_index_unchanged(self):
+        sha = hashlib.sha256(self.candidate.read_bytes()).hexdigest()
+        self.run_engine("create", "--candidate", str(self.candidate),
+                        "--apply", "--approved-sha256", sha)
+        subprocess.run(["git", "init", "-q", "-b", "main", str(self.repo)], check=True)
+        before = {str(p.relative_to(self.repo)): p.read_bytes() for p in self.repo.rglob("*") if p.is_file()}
+        for operation in ("status", "review"):
+            _, j = self.run_engine(operation)
+            self.assertEqual(j["result"], "Pass", j)
+        after = {str(p.relative_to(self.repo)): p.read_bytes() for p in self.repo.rglob("*") if p.is_file()}
+        self.assertEqual(before, after)
+        index = subprocess.run(["git", "-C", str(self.repo), "diff", "--cached", "--name-only"],
+                               check=True, capture_output=True, text=True).stdout
+        self.assertEqual(index, "")
 
 
 if __name__ == "__main__":

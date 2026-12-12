@@ -7,4 +7,5 @@ show it before writing. Run the validator in preview mode with `update --repo
 candidate with `--apply --approved-sha256 <candidate sha256> --expected-sha256
 <current constitution sha256>`. The script rechecks the exact bytes before
 writing. Never choose rule strength or exceptions without human input. Check
-Status afterward; do not infer commit, push or merge authority.
+Status afterward; do not infer commit, push or merge authority. Invoke the
+validator from `.specify/presets/constitution-governance/scripts/`.
