@@ -1,0 +1,70 @@
+# Constitution Governance / Verfassungs-Governance
+
+Spec Kit Preset v0.1.0 fuer die Erstellung und Pflege von Verfassungen in
+Level-0-, Level-1- und Level-2-Repositories. Es funktioniert auch nach der
+Registrierung eines extern erstellten Git-Repositories oder Forks. Der
+vorhandene Spec-Kit-Befehl `speckit.constitution` ist keine Voraussetzung.
+
+*Spec Kit preset v0.1.0 for creating and maintaining Level 0, 1 and 2
+constitutions, including registered external Git repositories and forks. It
+does not require the core `speckit.constitution` command.*
+
+## Installation / Installation
+
+```bash
+specify preset add --from https://github.com/hindermath/spec-kit-preset-constitution-governance/archive/refs/tags/v0.1.0.zip --priority 5
+specify preset list
+specify preset info constitution-governance
+specify preset resolve constitution-governance-draft
+```
+
+The tag URL becomes valid only after the release. During development, install
+from an isolated source checkout or its candidate archive.
+
+## Ablauf / Workflow
+
+1. Kontext aus dem Projekt und der Level-0-Registry erheben. Das
+   [Kontextmuster](templates/context-template.json) zeigt die Pflichtfelder.
+2. Die Addenda der installierten Presets mit `specify preset resolve
+   constitution-template` lesen. Einen vollstaendigen zweisprachigen Kandidaten
+   verfassen. Der Agent entscheidet fachliche Fragen nicht stillschweigend.
+3. Kandidaten-Hash bestimmen: `shasum -a 256 draft.md` (Windows:
+   `Get-FileHash draft.md -Algorithm SHA256`).
+4. Vorschau: `bash scripts/constitution-governance.sh create --repo /abs/repo
+   --context context.json --candidate draft.md`.
+5. Nach ausdruecklicher Freigabe mit `--apply --approved-sha256 HASH` ausfuehren.
+   Auf Windows `pwsh -File scripts/constitution-governance.ps1` mit denselben
+   Argumenten nutzen.
+6. `status` und `review` lesen; Update erfordert zusaetzlich
+   `--expected-sha256` des aktuellen Root-Dokuments und eine hoehere Version.
+
+*Collect explicit context, resolve installed addenda, draft a complete
+bilingual candidate, preview, approve its exact hash, apply, then run Status
+and Review. Update additionally requires the existing root hash and a version
+increase. The scripts do not invoke the core constitution command.*
+
+## Ergebnis / Result
+
+Alle Modi geben JSON Schema 1.0 mit `result` (`Pass`, `NeedsClarification`,
+`Blocked`), Operation, Level, Modus, Hashes, geplanten und geaenderten Pfaden
+sowie Befunden aus. Exitcode 0 bedeutet `Pass`, 1 einen Befund. Status und
+Review bleiben read-only. Der semantische Review erfolgt anhand der
+Repo-Regeln und wird vom Agenten mit Quellenverweisen ergaenzt.
+
+*All modes return schema 1.0 JSON. Status and Review are read-only. Semantic
+review requires source-backed agent assessment in addition to deterministic
+checks. A successful script run does not approve the contents.*
+
+## Grenzen / Boundaries
+
+Unbekannte Ebene, Parent-Quelle oder Regelstarke erfordert menschliche
+Klaerung. Eine aktive Charter-Konfiguration sperrt Create und Update.
+Ein harter Absturz kann eine Sperre oder einen halbfertigen Dateisatz
+hinterlassen; dann Status und Dateiintegritaet manuell pruefen. Kein Commit,
+Push, Merge, Home Sync, Flottenrollout oder Community-Einreichung folgt aus
+der Installation. Siehe [Security](SECURITY.md) und
+[Bedrohungsmodell](docs/threat-model.md).
+
+*Unknown levels, parent sources and rule strength require human input. An
+active Charter configuration blocks writes. A hard crash requires manual
+inspection. Installation grants no delivery authority.*

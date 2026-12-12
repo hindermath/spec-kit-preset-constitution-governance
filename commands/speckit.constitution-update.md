@@ -1,0 +1,10 @@
+# Constitution Update / Verfassung aktualisieren
+
+Read both existing copies, their parent and the user's exact requested changes.
+Draft a full replacement with a justified MAJOR, MINOR or PATCH version and
+show it before writing. Run the validator in preview mode with `update --repo
+<repo> --context <json> --candidate <draft>`. Apply only an explicitly approved
+candidate with `--apply --approved-sha256 <candidate sha256> --expected-sha256
+<current constitution sha256>`. The script rechecks the exact bytes before
+writing. Never choose rule strength or exceptions without human input. Check
+Status afterward; do not infer commit, push or merge authority.

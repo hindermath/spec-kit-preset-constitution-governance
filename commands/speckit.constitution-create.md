@@ -1,0 +1,16 @@
+# Constitution Create / Verfassung erstellen
+
+Use the user's explicit request and repository facts to draft a complete,
+German-first/English-second constitution. Do not call `speckit.constitution`.
+Read `constitution.md`, `.specify/memory/constitution.md`, `.specify/charter/`,
+the installed preset manifests, and `specify preset resolve constitution-template`.
+If either constitution file already exists, stop and refer to Review or Update.
+Never infer the level, parent, rule strength, exception, or ratification date.
+Require an explicit context JSON with level, repository mode, project facts and
+the bound parent for levels 1 and 2. Integrate the resolved preset addenda into
+the draft, preserving their provenance and avoiding contradictory rules.
+Show the full draft and decision points to the user. After explicit approval,
+run `scripts/constitution-governance.sh create --repo <repo> --context <json>
+--candidate <draft> --apply --approved-sha256 <candidate sha256>` (or the
+PowerShell equivalent on Windows). Run Status afterwards and report its result.
+No commit, push, merge, Home sync or fleet installation follows automatically.

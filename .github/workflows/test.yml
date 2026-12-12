@@ -1,0 +1,47 @@
+name: Preset validation
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  validate:
+    strategy:
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Python tests
+        run: python -m unittest discover -s tests -v
+      - name: Manifest parse and files
+        run: python scripts/check_manifest.py
+      - name: Bash syntax
+        if: runner.os != 'Windows'
+        run: bash -n scripts/constitution-governance.sh
+      - name: PowerShell parser
+        shell: pwsh
+        run: |
+          $errors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path scripts/constitution-governance.ps1), [ref]$null, [ref]$errors)
+          if ($errors) { throw ($errors | Out-String) }
+      - name: PowerShell parity
+        shell: pwsh
+        run: |
+          $out = & scripts/constitution-governance.ps1 --help
+          if ($LASTEXITCODE -ne 0 -or -not ($out -match 'status')) { throw 'wrapper failed' }
+  codeql:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: python, actions
+      - uses: github/codeql-action/analyze@v3

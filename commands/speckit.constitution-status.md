@@ -1,0 +1,6 @@
+# Constitution Status / Verfassungsstatus
+
+Run `scripts/constitution-governance.sh status --repo <repo> --context <json>`
+(PowerShell equivalent on Windows). Report mirror equality, version, parent
+binding, installed addendum inventory, conflicts and open information. This
+operation is read-only and does not authorize Create or Update.
