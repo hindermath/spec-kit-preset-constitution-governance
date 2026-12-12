@@ -30,7 +30,7 @@ jobs:
           python scripts/build_release_evidence.py dist/constitution-governance-v0.1.0.spdx.json
           git archive --format=zip --prefix=constitution-governance-v0.1.0/ HEAD > dist/constitution-governance-v0.1.0.zip
           sha256sum dist/* > dist/SHA256SUMS
-      - uses: actions/attest-build-provenance@v2
+      - uses: actions/attest-build-provenance@v4
         with:
           subject-path: dist/constitution-governance-v0.1.0.zip
       - name: Publish release
