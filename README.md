@@ -25,13 +25,20 @@ from an isolated source checkout or its candidate archive.
 
 1. Kontext aus dem Projekt und der Level-0-Registry erheben. Das
    [Kontextmuster](templates/context-template.json) zeigt die Pflichtfelder.
+   Bei Level 1/2 den **vertrauenswuerdigen Level-0-Quellklon** als
+   `--level0-root /abs/level0` separat angeben. Der Validator gleicht
+   Registry-Zeile, Git-Commit, Repository-Pfad und `origin` ab; bei Forks
+   auch `upstream`. Der Level-0-Klon wird vom Bediener gewaehlt, nicht aus
+   der Projekt-Kontextdatei uebernommen. Die Registry liegt unter
+   `scripts/config/agentic-workspace-fleet.json`.
 2. Die Addenda der installierten Presets mit `specify preset resolve
    constitution-template` lesen. Einen vollstaendigen zweisprachigen Kandidaten
    verfassen. Der Agent entscheidet fachliche Fragen nicht stillschweigend.
 3. Kandidaten-Hash bestimmen: `shasum -a 256 draft.md` (Windows:
    `Get-FileHash draft.md -Algorithm SHA256`).
-4. Vorschau: `bash scripts/constitution-governance.sh create --repo /abs/repo
-   --context context.json --candidate draft.md`.
+4. Vorschau: `bash .specify/presets/constitution-governance/scripts/constitution-governance.sh
+   create --repo /abs/repo --context context.json --candidate draft.md`
+   (fuer Level 1/2 mit `--level0-root /abs/level0`).
 5. Nach ausdruecklicher Freigabe mit `--apply --approved-sha256 HASH` ausfuehren.
    Auf Windows `pwsh -File scripts/constitution-governance.ps1` mit denselben
    Argumenten nutzen.
@@ -41,7 +48,9 @@ from an isolated source checkout or its candidate archive.
 *Collect explicit context, resolve installed addenda, draft a complete
 bilingual candidate, preview, approve its exact hash, apply, then run Status
 and Review. Update additionally requires the existing root hash and a version
-increase. The scripts do not invoke the core constitution command.*
+increase. For Levels 1 and 2, select a trusted Level-0 checkout separately;
+its committed fleet registry binds the repository path, origin and fork
+upstream. The scripts do not invoke the core constitution command.*
 
 ## Ergebnis / Result
 
@@ -59,6 +68,10 @@ checks. A successful script run does not approve the contents.*
 
 Unbekannte Ebene, Parent-Quelle oder Regelstarke erfordert menschliche
 Klaerung. Eine aktive Charter-Konfiguration sperrt Create und Update.
+Der Validator prueft `MUST`-Zeilen der geerbten Verfassung und installierter
+Constitution-Addenda sowie deren Hash-Bindung. Fachliche Widersprueche und
+andere Regelstaerken benoetigen weiterhin einen semantischen Review. Die
+Kontextdatei enthaelt lokale absolute Pfade und gehoert nicht ins Repository.
 Ein harter Absturz kann eine Sperre oder einen halbfertigen Dateisatz
 hinterlassen; dann Status und Dateiintegritaet manuell pruefen. Kein Commit,
 Push, Merge, Home Sync, Flottenrollout oder Community-Einreichung folgt aus

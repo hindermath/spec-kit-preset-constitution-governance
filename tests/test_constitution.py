@@ -17,6 +17,7 @@ class ConstitutionTests(unittest.TestCase):
         self.repo = Path(self.temp.name) / "repo"
         self.repo.mkdir()
         (self.repo / ".specify" / "memory").mkdir(parents=True)
+        self.level0_root = None
         self.candidate = Path(self.temp.name) / "candidate.md"
         self.candidate.write_text(
             "# Example Constitution\n\n## Principles\n\n### I. Integrity\n\n"
@@ -33,19 +34,47 @@ class ConstitutionTests(unittest.TestCase):
         }), encoding="utf-8")
 
     def run_engine(self, operation, *extra):
+        trusted = ["--level0-root", str(self.level0_root)] if self.level0_root else []
         proc = subprocess.run([sys.executable, str(ENGINE), operation,
-            "--repo", str(self.repo), "--context", str(self.context), *extra],
+            "--repo", str(self.repo), "--context", str(self.context), *trusted, *extra],
             text=True, capture_output=True)
         if not proc.stdout:
             self.fail(f"validator emitted no JSON: {proc.stderr}")
         return proc, json.loads(proc.stdout)
 
-    def make_parent(self):
+    def make_parent(self, level=1):
         parent_dir = Path(self.temp.name) / "parent-repo"
         parent_dir.mkdir()
         parent = parent_dir / "constitution.md"
         parent.write_bytes(self.candidate.read_bytes())
         subprocess.run(["git", "init", "-q", "-b", "main", str(parent_dir)], check=True)
+        subprocess.run(["git", "-C", str(parent_dir), "remote", "add", "origin",
+                        "https://example.invalid/parent.git"], check=True)
+        if level == 1:
+            self.level0_root = parent_dir
+        else:
+            self.level0_root = Path(self.temp.name) / "level0"
+            self.level0_root.mkdir()
+            subprocess.run(["git", "init", "-q", "-b", "main", str(self.level0_root)], check=True)
+            self.repo = parent_dir / "repo"
+            self.repo.mkdir()
+            (self.repo / ".specify/memory").mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", str(self.repo)], check=True)
+        subprocess.run(["git", "-C", str(self.repo), "remote", "add", "origin",
+                        "https://example.invalid/child.git"], check=True)
+        rows = [{"id": "child", "level": level, "path":
+                 "repo" if level == 1 else "parent-repo/repo", "active": True,
+                 "remote": "https://example.invalid/child.git"}]
+        if level == 2:
+            rows.insert(0, {"id": "parent", "level": 1, "path": "parent-repo",
+                            "active": True, "remote": "https://example.invalid/parent.git"})
+        registry = self.level0_root / "scripts/config/agentic-workspace-fleet.json"
+        registry.parent.mkdir(parents=True)
+        registry.write_text(json.dumps({"targets": rows}), encoding="utf-8")
+        subprocess.run(["git", "-C", str(self.level0_root), "add",
+                        "scripts/config/agentic-workspace-fleet.json"], check=True)
+        subprocess.run(["git", "-C", str(self.level0_root), "-c", "user.name=Test",
+                        "-c", "user.email=test@example.invalid", "commit", "-qm", "registry"], check=True)
         subprocess.run(["git", "-C", str(parent_dir), "add", "constitution.md"], check=True)
         subprocess.run(["git", "-C", str(parent_dir), "-c", "user.name=Test",
                         "-c", "user.email=test@example.invalid", "commit", "-qm", "parent"], check=True)
@@ -146,9 +175,9 @@ class ConstitutionTests(unittest.TestCase):
         self.assertEqual(j["result"], "NeedsClarification", j)
 
     def test_external_level_two_requires_facts_and_parent(self):
-        parent, commit = self.make_parent()
+        parent, commit = self.make_parent(level=2)
         data = json.loads(self.context.read_text())
-        data.update(level=2, repositoryMode="ExternalRegistered", parent={
+        data.update(level=2, repositoryMode="ExternalRegistered", externalKind="Manual", parent={
             "path": str(parent), "sha256": hashlib.sha256(parent.read_bytes()).hexdigest(),
             "commit": commit})
         self.context.write_text(json.dumps(data))
@@ -160,10 +189,51 @@ class ConstitutionTests(unittest.TestCase):
         _, j = self.run_engine("create", "--candidate", str(self.candidate))
         self.assertEqual(j["result"], "Pass", j)
 
+    def test_external_fork_requires_registered_origin_and_upstream(self):
+        parent, commit = self.make_parent(level=2)
+        data = json.loads(self.context.read_text())
+        data.update(level=2, repositoryMode="ExternalRegistered", externalKind="Fork",
+                    upstreamUrl="https://example.invalid/upstream.git", parent={
+                        "path": str(parent), "sha256": hashlib.sha256(parent.read_bytes()).hexdigest(),
+                        "commit": commit}, projectFacts={key: "Evidence" for key in (
+                        "runtime", "build", "test", "documentationAndA11y", "security", "agentSurfaces")})
+        self.context.write_text(json.dumps(data))
+        _, j = self.run_engine("create", "--candidate", str(self.candidate))
+        self.assertEqual(j["result"], "NeedsClarification", j)
+        subprocess.run(["git", "-C", str(self.repo), "remote", "add", "upstream",
+                        data["upstreamUrl"]], check=True)
+        _, j = self.run_engine("create", "--candidate", str(self.candidate))
+        self.assertEqual(j["result"], "Pass", j)
+        subprocess.run(["git", "-C", str(self.repo), "remote", "set-url", "origin",
+                        "https://example.invalid/attacker.git"], check=True)
+        _, j = self.run_engine("create", "--candidate", str(self.candidate))
+        self.assertEqual(j["result"], "NeedsClarification", j)
+
     def test_invalid_context_returns_structured_result(self):
         self.context.write_text("[]")
         _, j = self.run_engine("create", "--candidate", str(self.candidate))
         self.assertEqual(j["result"], "NeedsClarification")
+
+    def test_installed_addendum_rules_are_required_and_bound(self):
+        preset = self.repo / ".specify/presets/example"
+        (preset / "templates").mkdir(parents=True)
+        (preset / "preset.yml").write_text(
+            'provides:\n  templates:\n    - type: "template"\n'
+            '      name: "constitution-template"\n'
+            '      file: "templates/constitution-addendum.md"\n', encoding="utf-8")
+        addendum = preset / "templates/constitution-addendum.md"
+        rule = "The project MUST verify releases because integrity matters."
+        addendum.write_text("## Release\n\n" + rule + "\n", encoding="utf-8")
+        _, j = self.run_engine("create", "--candidate", str(self.candidate))
+        self.assertEqual(j["result"], "NeedsClarification", j)
+        self.candidate.write_text(self.candidate.read_text() + "\n" + rule + "\n")
+        sha = hashlib.sha256(self.candidate.read_bytes()).hexdigest()
+        _, j = self.run_engine("create", "--candidate", str(self.candidate),
+                               "--apply", "--approved-sha256", sha)
+        self.assertEqual(j["result"], "Pass", j)
+        addendum.write_text(addendum.read_text() + "New guidance.\n")
+        _, j = self.run_engine("status")
+        self.assertEqual(j["result"], "NeedsClarification", j)
 
     def test_read_only_modes_leave_repo_and_index_unchanged(self):
         sha = hashlib.sha256(self.candidate.read_bytes()).hexdigest()

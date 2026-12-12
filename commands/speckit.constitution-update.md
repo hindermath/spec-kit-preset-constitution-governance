@@ -9,3 +9,4 @@ candidate with `--apply --approved-sha256 <candidate sha256> --expected-sha256
 writing. Never choose rule strength or exceptions without human input. Check
 Status afterward; do not infer commit, push or merge authority. Invoke the
 validator from `.specify/presets/constitution-governance/scripts/`.
+For levels 1 and 2, pass the separately selected trusted `--level0-root`.

@@ -68,7 +68,76 @@ def has_link_component(path):
     return False
 
 
-def context_from(path):
+def git_value(repo, *args):
+    try:
+        return subprocess.run(["git", "-C", str(repo), *args], text=True,
+                              capture_output=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        fail(f"Git provenance unavailable in {repo}", "NeedsClarification")
+
+
+def verify_registration(repo, level0_root, obj):
+    if level0_root is None or not level0_root.is_absolute() or has_link_component(level0_root):
+        fail("trusted Level-0 root must be supplied separately", "NeedsClarification")
+    safe_directory(level0_root)
+    relative = Path("scripts/config/agentic-workspace-fleet.json")
+    registry = level0_root / relative
+    if has_link_component(registry):
+        fail("Level-0 registry path traverses a symlink", "NeedsClarification")
+    registry_bytes = safe_file(registry)
+    if registry_bytes is None:
+        fail("Level-0 repository registry missing", "NeedsClarification")
+    try:
+        entries = json.loads(registry_bytes)["targets"]
+    except (ValueError, KeyError, TypeError):
+        fail("invalid Level-0 repository registry", "NeedsClarification")
+    if not isinstance(entries, list):
+        fail("invalid Level-0 repository registry", "NeedsClarification")
+    committed = git_value(level0_root, "rev-parse", f"HEAD:{relative.as_posix()}")
+    observed = git_value(level0_root, "hash-object", f"--path={relative.as_posix()}", relative.as_posix())
+    if committed != observed:
+        fail("Level-0 registry has uncommitted changes", "NeedsClarification")
+    matching = []
+    for row in entries:
+        if not isinstance(row, dict) or row.get("active") is not True or row.get("level") != obj["level"]:
+            continue
+        path = row.get("path")
+        if not isinstance(path, str) or Path(path).is_absolute() or ".." in Path(path).parts:
+            continue
+        suffix = Path(path).parts
+        if len(suffix) <= len(repo.parts) and tuple(p.casefold() for p in repo.parts[-len(suffix):]) == tuple(p.casefold() for p in suffix):
+            matching.append(row)
+    if len(matching) != 1:
+        fail("repository level or path is not uniquely registered", "NeedsClarification")
+    row = matching[0]
+    if git_value(repo, "remote", "get-url", "origin") != row.get("remote"):
+        fail("repository origin differs from Level-0 registry", "NeedsClarification")
+    if obj["repositoryMode"] == "ExternalRegistered":
+        kind = obj.get("externalKind")
+        if kind not in ("Fork", "Manual"):
+            fail("external repository kind missing", "NeedsClarification")
+        if kind == "Fork":
+            upstream = obj.get("upstreamUrl")
+            if not isinstance(upstream, str) or not upstream or git_value(repo, "remote", "get-url", "upstream") != upstream:
+                fail("fork upstream differs from approved context", "NeedsClarification")
+    parent_path = Path(obj["parent"]["path"])
+    if obj["level"] == 1:
+        if parent_path != level0_root / ROOT:
+            fail("Level-1 parent must be selected Level-0 constitution", "NeedsClarification")
+    else:
+        parent_rel = str(Path(row["path"]).parent)
+        parent_rows = [item for item in entries if isinstance(item, dict) and item.get("path") == parent_rel
+                       and item.get("level") == 1 and item.get("active") is True]
+        if len(parent_rows) != 1 or parent_path != repo.parent / ROOT:
+            fail("Level-2 parent is not its registered Level-1 repository", "NeedsClarification")
+        if git_value(parent_path.parent, "remote", "get-url", "origin") != parent_rows[0].get("remote"):
+            fail("Level-1 parent origin differs from registry", "NeedsClarification")
+    return {"registryPath": str(registry), "registryCommit": git_value(level0_root, "rev-parse", "HEAD"),
+            "registrySha256": digest(registry_bytes), "repositoryId": row.get("id"),
+            "registeredRowSha256": digest(json.dumps(row, sort_keys=True, separators=(",", ":")).encode())}
+
+
+def context_from(path, repo, level0_root):
     data = safe_file(path)
     if data is None:
         fail("context file missing")
@@ -116,6 +185,7 @@ def context_from(path):
             fail("parent commit is not available in its repository")
         if head != parent["commit"] or committed_blob != worktree_blob:
             fail("parent HEAD or committed bytes do not match binding")
+        obj["verifiedRegistration"] = verify_registration(repo, level0_root, obj)
     elif obj.get("parent"):
         fail("level 0 cannot declare a parent")
     if obj["level"] == 2:
@@ -131,7 +201,7 @@ def validate_candidate(data, ctx):
         text = data.decode("utf-8")
     except UnicodeError:
         fail("candidate is not UTF-8")
-    if len(data) > 1024 * 1024 or "\x00" in text:
+    if len(data) > 1024 * 1024 or "\x00" in text or MARKER in text:
         fail("candidate size or encoding invalid")
     if re.search(r"\[[A-Z][A-Z0-9_]+\]", text):
         fail("unresolved template placeholder")
@@ -146,6 +216,9 @@ def validate_candidate(data, ctx):
         fail("invalid constitution date")
     if dates[0].isoformat() != ctx["ratified"] or dates[1] < dates[0]:
         fail("constitution dates conflict with context")
+    active_text = re.sub(r"(?s)<!--.*?-->", "", text)
+    active_text = re.sub(r"(?ms)^```.*?^```\s*$", "", active_text)
+    active_lines = {line.strip() for line in active_text.splitlines()}
     if ctx["level"] > 0:
         try:
             parent_text = safe_file(Path(ctx["parent"]["path"])).decode("utf-8")
@@ -153,15 +226,25 @@ def validate_candidate(data, ctx):
             fail("parent is not UTF-8")
         required = [line.strip() for line in parent_text.splitlines()
                     if re.search(r"\bMUST\b", line)]
-        missing = [line for line in required if line not in text]
+        missing = [line for line in required if line not in active_lines]
         if missing:
             fail("candidate omits inherited MUST rules", "NeedsClarification")
+    for addendum in ctx.get("addenda", []):
+        if any(line not in active_lines for line in addendum["mustRules"]):
+            fail(f"candidate omits MUST rules from {addendum['presetId']}", "NeedsClarification")
     return tuple(int(x) for x in match.groups()[:3])
 
 
 def marker(ctx):
+    parent = ctx.get("parent")
+    registration = ctx.get("verifiedRegistration")
     binding = {"schemaVersion": "1.0", "level": ctx["level"], "repositoryMode": ctx["repositoryMode"],
-               "parent": ctx.get("parent"), "projectName": ctx["projectName"]}
+               "parent": {"sha256": parent["sha256"], "commit": parent["commit"]} if parent else None,
+               "projectName": ctx["projectName"],
+               "registration": {"repositoryId": registration["repositoryId"],
+                                "registeredRowSha256": registration["registeredRowSha256"]} if registration else None,
+               "addenda": [{"presetId": entry["presetId"], "sha256": entry["sha256"]}
+                           for entry in ctx.get("addenda", [])]}
     return (MARKER + json.dumps(binding, sort_keys=True, separators=(",", ":")) + " -->\n").encode()
 
 
@@ -182,8 +265,31 @@ def installed_addenda(repo):
             fail("symlink preset directory")
         if item.is_dir():
             manifest = safe_file(item / "preset.yml")
-            if manifest and b'constitution-template' in manifest:
-                found.append(item.name)
+            if not manifest:
+                continue
+            try:
+                manifest_text = manifest.decode("utf-8")
+            except UnicodeError:
+                fail("installed preset manifest is not UTF-8")
+            for block in re.split(r"(?m)^    - type:", manifest_text)[1:]:
+                if not re.search(r'(?m)^\s+name: "?constitution-template"?\s*$', block):
+                    continue
+                match = re.search(r'(?m)^\s+file: "([^"]+)"\s*$', block)
+                if not match:
+                    fail("constitution addendum path missing")
+                relative = Path(match.group(1))
+                payload_path = item / relative
+                if relative.is_absolute() or ".." in relative.parts or has_link_component(payload_path):
+                    fail("unsafe constitution addendum path")
+                payload = safe_file(payload_path)
+                if payload is None:
+                    fail("constitution addendum missing")
+                try:
+                    normative = [line.strip() for line in payload.decode("utf-8").splitlines()
+                                 if re.search(r"\bMUST\b", line)]
+                except UnicodeError:
+                    fail("constitution addendum is not UTF-8")
+                found.append({"presetId": item.name, "sha256": digest(payload), "mustRules": normative})
     return found
 
 
@@ -243,6 +349,8 @@ def main():
     parser.add_argument("operation", choices=("create", "review", "update", "status"))
     parser.add_argument("--repo", required=True, type=Path)
     parser.add_argument("--context", required=True, type=Path)
+    parser.add_argument("--level0-root", type=Path,
+                        help="Operator-selected trusted Level-0 source checkout, required for levels 1 and 2")
     parser.add_argument("--candidate", type=Path)
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--approved-sha256")
@@ -254,12 +362,15 @@ def main():
         if not args.repo.is_absolute() or has_link_component(args.repo):
             fail("absolute, non-symlink repository path required")
         repo = args.repo
-        ctx = context_from(args.context)
-        result.update(level=ctx["level"], repositoryMode=ctx["repositoryMode"], parent=ctx.get("parent"))
+        ctx = context_from(args.context, repo, args.level0_root)
+        result.update(level=ctx["level"], repositoryMode=ctx["repositoryMode"], parent=ctx.get("parent"),
+                      registration=ctx.get("verifiedRegistration"))
         root, memory = pair(repo)
         result["rootSha256"] = digest(root) if root is not None else None
         result["memorySha256"] = digest(memory) if memory is not None else None
-        result["installedAddenda"] = installed_addenda(repo)
+        ctx["addenda"] = installed_addenda(repo)
+        result["installedAddenda"] = [{"presetId": entry["presetId"], "sha256": entry["sha256"]}
+                                      for entry in ctx["addenda"]]
         charter = repo / ".specify/charter/config.yml"
         if charter.exists() and args.operation in ("create", "update"):
             fail("active Charter writer detected", "NeedsClarification")
@@ -270,9 +381,9 @@ def main():
         if root is not None:
             if root != memory:
                 fail("constitution mirrors differ", "NeedsClarification")
-            validate_candidate(root.split(MARKER.encode())[0], ctx)
-            if ctx["level"] and marker(ctx).strip() not in root:
-                fail("parent binding missing or drifted", "NeedsClarification")
+            if not root.endswith(marker(ctx)):
+                fail("constitution provenance missing or drifted", "NeedsClarification")
+            validate_candidate(root[:-len(marker(ctx))], ctx)
         if args.operation in ("create", "update"):
             if not args.candidate:
                 fail("candidate required")
@@ -281,7 +392,7 @@ def main():
                 fail("candidate missing")
             new_version = validate_candidate(candidate, ctx)
             if args.operation == "update":
-                old_version = validate_candidate(root.split(MARKER.encode())[0], ctx)
+                old_version = validate_candidate(root[:-len(marker(ctx))], ctx)
                 if new_version <= old_version:
                     fail("version must increase")
             result["candidateSha256"] = digest(candidate)

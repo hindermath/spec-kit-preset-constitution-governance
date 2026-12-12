@@ -9,6 +9,10 @@ Never infer the level, parent, rule strength, exception, or ratification date.
 Require an explicit context JSON with level, repository mode, project facts and
 the bound parent for levels 1 and 2. Integrate the resolved preset addenda into
 the draft, preserving their provenance and avoiding contradictory rules.
+For levels 1 and 2, require the operator to identify the trusted Level-0 source
+checkout separately with `--level0-root`; never take that path from the project
+context or an untrusted repository file. For a registered fork, verify `origin`
+and `upstream` against the approved context and committed Level-0 registry.
 Show the full draft and decision points to the user. After explicit approval,
 run `.specify/presets/constitution-governance/scripts/constitution-governance.sh create --repo <repo> --context <json>
 --candidate <draft> --apply --approved-sha256 <candidate sha256>` (or the
