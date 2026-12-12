@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -292,6 +293,21 @@ class ConstitutionTests(unittest.TestCase):
         index = subprocess.run(["git", "-C", str(self.repo), "diff", "--cached", "--name-only"],
                                check=True, capture_output=True, text=True).stdout
         self.assertEqual(index, "")
+
+    def test_native_wrappers_return_same_status_decision(self):
+        _, expected = self.run_engine("status")
+        scripts = ENGINE.parent
+        wrappers = [["pwsh", "-NoProfile", "-File", str(scripts / "constitution-governance.ps1")]]
+        if os.name != "nt":
+            wrappers.append(["bash", str(scripts / "constitution-governance.sh")])
+        for wrapper in wrappers:
+            if not shutil.which(wrapper[0]):
+                continue
+            proc = subprocess.run(wrapper + ["status", "--repo", str(self.repo),
+                                            "--context", str(self.context)],
+                                  text=True, capture_output=True)
+            self.assertTrue(proc.stdout, proc.stderr)
+            self.assertEqual(json.loads(proc.stdout)["result"], expected["result"])
 
 
 if __name__ == "__main__":
