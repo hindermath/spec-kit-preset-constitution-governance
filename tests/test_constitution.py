@@ -55,7 +55,7 @@ class ConstitutionTests(unittest.TestCase):
         args = ("--candidate", str(self.candidate))
         before = sorted(str(p.relative_to(self.repo)) for p in self.repo.rglob("*"))
         p, j = self.run_engine("create", *args)
-        self.assertEqual((p.returncode, j["result"]), (0, "Pass"), p.stderr)
+        self.assertEqual((p.returncode, j["result"]), (0, "Pass"), j)
         self.assertEqual(before, sorted(str(p.relative_to(self.repo)) for p in self.repo.rglob("*")))
         sha = hashlib.sha256(self.candidate.read_bytes()).hexdigest()
         p, j = self.run_engine("create", *args, "--apply", "--approved-sha256", sha)
