@@ -55,7 +55,7 @@ def safe_file(path):
 
 
 def safe_directory(path):
-    if path.is_symlink() or not path.is_dir():
+    if has_link_component(path) or not path.is_dir():
         fail(f"unsafe directory: {path}")
 
 
@@ -76,6 +76,19 @@ def git_value(repo, *args):
         fail(f"Git provenance unavailable in {repo}", "NeedsClarification")
 
 
+def committed_bytes(repo, relative):
+    try:
+        return subprocess.run(["git", "-C", str(repo), "show", f"HEAD:{relative}"],
+                              capture_output=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        fail(f"committed source unavailable in {repo}", "NeedsClarification")
+
+
+def matches_committed(worktree, committed):
+    # Windows checkout may convert LF in a Git blob to CRLF in the worktree.
+    return worktree == committed or worktree.replace(b"\r\n", b"\n") == committed
+
+
 def verify_registration(repo, level0_root, obj):
     if level0_root is None or not level0_root.is_absolute() or has_link_component(level0_root):
         fail("trusted Level-0 root must be supplied separately", "NeedsClarification")
@@ -93,9 +106,7 @@ def verify_registration(repo, level0_root, obj):
         fail("invalid Level-0 repository registry", "NeedsClarification")
     if not isinstance(entries, list):
         fail("invalid Level-0 repository registry", "NeedsClarification")
-    committed = git_value(level0_root, "rev-parse", f"HEAD:{relative.as_posix()}")
-    observed = git_value(level0_root, "hash-object", f"--path={relative.as_posix()}", relative.as_posix())
-    if committed != observed:
+    if not matches_committed(registry_bytes, committed_bytes(level0_root, relative.as_posix())):
         fail("Level-0 registry has uncommitted changes", "NeedsClarification")
     matching = []
     for row in entries:
@@ -175,15 +186,12 @@ def context_from(path, repo, level0_root):
         try:
             head = subprocess.run(["git", "-C", str(parent_path.parent), "rev-parse", "HEAD"],
                                   text=True, capture_output=True, check=True).stdout.strip()
-            committed_blob = subprocess.run(["git", "-C", str(parent_path.parent), "rev-parse",
-                                             f"{parent['commit']}:constitution.md"],
-                                            text=True, capture_output=True, check=True).stdout.strip()
-            worktree_blob = subprocess.run(["git", "-C", str(parent_path.parent), "hash-object",
-                                            "--path=constitution.md", "constitution.md"],
-                                           text=True, capture_output=True, check=True).stdout.strip()
+            tracked = subprocess.run(["git", "-C", str(parent_path.parent), "show",
+                                      f"{parent['commit']}:constitution.md"],
+                                     capture_output=True, check=True).stdout
         except (OSError, subprocess.CalledProcessError):
             fail("parent commit is not available in its repository")
-        if head != parent["commit"] or committed_blob != worktree_blob:
+        if head != parent["commit"] or not matches_committed(parent_bytes, tracked):
             fail("parent HEAD or committed bytes do not match binding")
         obj["verifiedRegistration"] = verify_registration(repo, level0_root, obj)
     elif obj.get("parent"):
@@ -258,6 +266,8 @@ def pair(repo):
 def installed_addenda(repo):
     base = repo / ".specify/presets"
     if not base.exists():
+        if base.is_symlink() or (hasattr(base, "is_junction") and base.is_junction()):
+            fail("unsafe preset directory")
         return []
     safe_directory(base)
     found = []
