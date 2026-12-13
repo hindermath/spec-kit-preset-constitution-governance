@@ -6,5 +6,6 @@ Read the current constitution and parent source. Use the read-only validator
 testable, justified, and consistent with inherited MUST rules and installed
 preset addenda. Record precise source references, conflicts, open facts,
 applicable security standards, and a proposed amendment where needed.
-For levels 1 and 2, pass the separately selected trusted `--level0-root`.
+For levels 1 and 2, pass the separately selected trusted `--level0-root`
+and `--workspace-root`.
 Review writes nothing and grants no amendment authority.

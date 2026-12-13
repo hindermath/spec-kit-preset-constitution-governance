@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 
 
 def git(*args):
@@ -17,12 +17,12 @@ def git(*args):
 
 
 def main():
-    if len(sys.argv) != 2:
-        raise SystemExit("usage: build_release_evidence.py OUTPUT.json")
+    if len(sys.argv) != 1:
+        raise SystemExit("usage: build_release_evidence.py")
     commit = git("rev-parse", "HEAD").decode().strip()
     tag = git("describe", "--tags", "--exact-match").decode().strip()
     if tag != f"v{VERSION}" or git("rev-parse", f"{tag}^{{commit}}").decode().strip() != commit:
-        raise SystemExit("HEAD must be the immutable v0.1.0 tag")
+        raise SystemExit("HEAD must be the immutable v0.1.1 tag")
     created = dt.datetime.fromtimestamp(int(git("show", "-s", "--format=%ct", "HEAD")),
                                         dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     paths = [p.decode() for p in git("ls-files", "-z").split(b"\0") if p]
@@ -46,7 +46,9 @@ def main():
                               "filesAnalyzed": True, "licenseConcluded": "MIT", "licenseDeclared": "MIT",
                               "copyrightText": "NOASSERTION"}],
                 "files": files, "relationships": relationships}
-    destination = Path(sys.argv[1])
+    destination = ROOT / "dist/constitution-governance-v0.1.1.spdx.json"
+    if destination.parent.is_symlink() or destination.is_symlink():
+        raise SystemExit("unsafe release destination")
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(f"SPDX files: {len(files)} at {commit}")

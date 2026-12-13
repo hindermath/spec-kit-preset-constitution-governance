@@ -21,6 +21,7 @@ class ConstitutionTests(unittest.TestCase):
         self.repo.mkdir()
         (self.repo / ".specify" / "memory").mkdir(parents=True)
         self.level0_root = None
+        self.workspace_root = Path(self.temp.name)
         self.candidate = Path(self.temp.name) / "candidate.md"
         self.candidate.write_text(
             "# Example Constitution\n\n## Principles\n\n### I. Integrity\n\n"
@@ -47,7 +48,8 @@ class ConstitutionTests(unittest.TestCase):
             _, preview_json = self.run_engine(operation, *preview)
             if "approvalSha256" in preview_json:
                 extra += ("--approved-preview-sha256", preview_json["approvalSha256"])
-        trusted = ["--level0-root", str(self.level0_root)] if self.level0_root else []
+        trusted = (["--level0-root", str(self.level0_root),
+                    "--workspace-root", str(self.workspace_root)] if self.level0_root else [])
         proc = subprocess.run([sys.executable, str(ENGINE), operation,
             "--repo", str(self.repo), "--context", str(self.context), *trusted, *extra],
             text=True, capture_output=True)
@@ -308,6 +310,108 @@ class ConstitutionTests(unittest.TestCase):
                                   text=True, capture_output=True)
             self.assertTrue(proc.stdout, proc.stderr)
             self.assertEqual(json.loads(proc.stdout)["result"], expected["result"])
+
+    def test_registered_target_requires_exact_trusted_workspace_path(self):
+        parent, commit = self.make_parent()
+        data = json.loads(self.context.read_text())
+        data["level"] = 1
+        data["parent"] = {"path": str(parent),
+                          "sha256": hashlib.sha256(parent.read_bytes()).hexdigest(),
+                          "commit": commit}
+        self.context.write_text(json.dumps(data))
+        # A registered suffix and self-asserted origin are not proof that this
+        # repository belongs to the separately selected trusted workspace.
+        untrusted_root = Path(self.temp.name) / "untrusted"
+        untrusted_root.mkdir()
+        _, result = self.run_engine("create", "--candidate", str(self.candidate),
+                                    "--workspace-root", str(untrusted_root))
+        self.assertEqual(result["result"], "NeedsClarification", result)
+
+    def test_unregistered_parent_is_rejected_before_file_read(self):
+        parent, commit = self.make_parent()
+        data = json.loads(self.context.read_text())
+        data["level"] = 1
+        data["parent"] = {"path": str(Path(self.temp.name) / "other/constitution.md"),
+                          "sha256": hashlib.sha256(parent.read_bytes()).hexdigest(),
+                          "commit": commit}
+        self.context.write_text(json.dumps(data))
+        _, result = self.run_engine("create", "--candidate", str(self.candidate))
+        self.assertEqual(result["result"], "NeedsClarification", result)
+        self.assertIn("Level-1 parent must", result["issues"][0])
+
+    def test_provenance_marker_cannot_activate_unapproved_text(self):
+        name = "evil--> INJECTED <!--"
+        preset = self.repo / ".specify/presets" / name
+        (preset / "templates").mkdir(parents=True)
+        (preset / "preset.yml").write_text(
+            'provides:\n  templates:\n    - type: "template"\n'
+            '      name: "constitution-template"\n      file: "templates/addendum.md"\n')
+        (preset / "templates/addendum.md").write_text("## Extra\n")
+        sha = hashlib.sha256(self.candidate.read_bytes()).hexdigest()
+        _, result = self.run_engine("create", "--candidate", str(self.candidate),
+                                    "--apply", "--approved-sha256", sha)
+        self.assertEqual(result["result"], "Pass", result)
+        payload = (self.repo / "constitution.md").read_text()
+        self.assertNotIn(name, payload)
+        self.assertEqual(payload.count("<!--"), 1)
+        self.assertEqual(payload.count("-->"), 1)
+
+    def test_yaml_scalar_variants_cannot_hide_constitution_addendum(self):
+        preset = self.repo / ".specify/presets/example"
+        (preset / "templates").mkdir(parents=True)
+        (preset / "preset.yml").write_text(
+            "provides:\n  templates:\n    - name: 'constitution-template'\n"
+            "      file: templates/addendum.md\n      type: template\n")
+        rule = "The project MUST preserve the installed rule."
+        (preset / "templates/addendum.md").write_text(rule + "\n")
+        _, result = self.run_engine("create", "--candidate", str(self.candidate))
+        self.assertEqual(result["result"], "NeedsClarification", result)
+        (preset / "preset.yml").write_text(
+            'provides:\n  templates:\n'
+            '    - {file: "templates/addendum.md", name: "constitution-template", type: "template"}\n')
+        _, result = self.run_engine("create", "--candidate", str(self.candidate))
+        self.assertEqual(result["result"], "NeedsClarification", result)
+
+    def test_oversized_candidate_is_rejected_before_full_read(self):
+        with self.candidate.open("wb") as stream:
+            stream.truncate(2 * 1024 * 1024)
+        spec = importlib.util.spec_from_file_location("constitution_governance", ENGINE)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        original_fdopen = module.os.fdopen
+        reads = []
+
+        class GuardedStream:
+            def __init__(self, wrapped):
+                self.wrapped = wrapped
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return self.wrapped.__exit__(*args)
+            def fileno(self):
+                return self.wrapped.fileno()
+            def read(self, size=-1):
+                reads.append(size)
+                if size < 0 or size > 1024 * 1024 + 1:
+                    raise AssertionError("unbounded read attempted")
+                return self.wrapped.read(size)
+
+        with mock.patch.object(module.os, "fdopen", side_effect=lambda *a, **k:
+                               GuardedStream(original_fdopen(*a, **k))):
+            with self.assertRaises(module.Rejected):
+                module.safe_file(self.candidate, module.MIB)
+        self.assertEqual(reads, [])
+
+    def test_release_actions_are_pinned_and_publish_is_separate(self):
+        workflow = (ENGINE.parents[1] / ".github/workflows/release.yml").read_text()
+        for line in workflow.splitlines():
+            if "- uses:" in line:
+                self.assertRegex(line, r"@(?:[0-9a-f]{40})(?:\s|$)")
+        self.assertIn("  build:", workflow)
+        self.assertIn("  publish:", workflow)
+        self.assertIn("needs: build", workflow)
+        self.assertIn("git archive --format=zip", workflow)
+        self.assertIn('cmp "$RUNNER_TEMP/constitution-governance-v0.1.1.zip"', workflow)
 
 
 if __name__ == "__main__":

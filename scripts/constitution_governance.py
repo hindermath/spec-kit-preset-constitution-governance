@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Bounded constitution pair lifecycle. Python stdlib is the shared platform engine."""
 import argparse
+import base64
 import datetime as dt
 import hashlib
 import json
@@ -19,6 +20,13 @@ MARKER = "<!-- constitution-governance: "
 SHA = re.compile(r"[0-9a-f]{64}\Z")
 COMMIT = re.compile(r"[0-9a-f]{40}\Z")
 VERSION = re.compile(r"\*\*Version\*\*: ([0-9]+)\.([0-9]+)\.([0-9]+) \| \*\*Ratified\*\*: (\d{4}-\d{2}-\d{2}) \| \*\*Last Amended\*\*: (\d{4}-\d{2}-\d{2})")
+MIB = 1024 * 1024
+MAX_FILE = 2 * MIB
+MAX_CONTEXT = 128 * 1024
+MAX_MANIFEST = 128 * 1024
+MAX_ADDENDUM = MIB
+MAX_ADDENDA_TOTAL = 8 * MIB
+MAX_PRESET_COUNT = 128
 
 
 class Rejected(Exception):
@@ -35,7 +43,7 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def safe_file(path):
+def safe_file(path, limit=MAX_FILE):
     try:
         mode = path.lstat().st_mode
     except FileNotFoundError:
@@ -49,7 +57,12 @@ def safe_file(path):
             opened = os.fstat(stream.fileno())
             if not stat.S_ISREG(opened.st_mode) or opened.st_ino != path.lstat().st_ino:
                 fail(f"file replaced while reading: {path}")
-            return stream.read()
+            if opened.st_size > limit:
+                fail(f"file size exceeds limit: {path}")
+            data = stream.read(limit + 1)
+            if len(data) > limit:
+                fail(f"file size exceeds limit: {path}")
+            return data
     except OSError:
         fail(f"unsafe file: {path}")
 
@@ -78,11 +91,19 @@ def git_value(repo, *args):
         fail(f"Git provenance unavailable in {repo}", "NeedsClarification")
 
 
-def committed_bytes(repo, relative):
+def committed_bytes(repo, relative, commit="HEAD", limit=MAX_FILE):
+    reference = f"{commit}:{relative}"
     try:
-        return subprocess.run(["git", "-C", str(repo), "show", f"HEAD:{relative}"],
+        size = int(subprocess.run(["git", "-C", str(repo), "cat-file", "-s", reference],
+                                  text=True, capture_output=True, check=True).stdout.strip())
+        if size > limit:
+            fail("committed source size exceeds limit")
+        data = subprocess.run(["git", "-C", str(repo), "show", reference],
                               capture_output=True, check=True).stdout
-    except (OSError, subprocess.CalledProcessError):
+        if len(data) > limit:
+            fail("committed source size exceeds limit")
+        return data
+    except (OSError, subprocess.CalledProcessError, ValueError):
         fail(f"committed source unavailable in {repo}", "NeedsClarification")
 
 
@@ -91,15 +112,18 @@ def matches_committed(worktree, committed):
     return worktree == committed or worktree.replace(b"\r\n", b"\n") == committed
 
 
-def verify_registration(repo, level0_root, obj):
+def verify_registration(repo, level0_root, workspace_root, obj):
     if level0_root is None or not level0_root.is_absolute() or has_link_component(level0_root):
         fail("trusted Level-0 root must be supplied separately", "NeedsClarification")
+    if workspace_root is None or not workspace_root.is_absolute() or has_link_component(workspace_root):
+        fail("trusted workspace root must be supplied separately", "NeedsClarification")
     safe_directory(level0_root)
+    safe_directory(workspace_root)
     relative = Path("scripts/config/agentic-workspace-fleet.json")
     registry = level0_root / relative
     if has_link_component(registry):
         fail("Level-0 registry path traverses a symlink", "NeedsClarification")
-    registry_bytes = safe_file(registry)
+    registry_bytes = safe_file(registry, MIB)
     if registry_bytes is None:
         fail("Level-0 repository registry missing", "NeedsClarification")
     try:
@@ -108,7 +132,7 @@ def verify_registration(repo, level0_root, obj):
         fail("invalid Level-0 repository registry", "NeedsClarification")
     if not isinstance(entries, list):
         fail("invalid Level-0 repository registry", "NeedsClarification")
-    if not matches_committed(registry_bytes, committed_bytes(level0_root, relative.as_posix())):
+    if not matches_committed(registry_bytes, committed_bytes(level0_root, relative.as_posix(), limit=MIB)):
         fail("Level-0 registry has uncommitted changes", "NeedsClarification")
     matching = []
     for row in entries:
@@ -117,12 +141,14 @@ def verify_registration(repo, level0_root, obj):
         path = row.get("path")
         if not isinstance(path, str) or Path(path).is_absolute() or ".." in Path(path).parts:
             continue
-        suffix = Path(path).parts
-        if len(suffix) <= len(repo.parts) and tuple(p.casefold() for p in repo.parts[-len(suffix):]) == tuple(p.casefold() for p in suffix):
+        expected = workspace_root / path
+        if repo == expected and not has_link_component(expected):
             matching.append(row)
     if len(matching) != 1:
         fail("repository level or path is not uniquely registered", "NeedsClarification")
     row = matching[0]
+    if Path(git_value(repo, "rev-parse", "--show-toplevel")).resolve() != repo.resolve():
+        fail("repository Git top-level differs from trusted workspace path", "NeedsClarification")
     if git_value(repo, "remote", "get-url", "origin") != row.get("remote"):
         fail("repository origin differs from Level-0 registry", "NeedsClarification")
     if obj["repositoryMode"] == "ExternalRegistered":
@@ -141,17 +167,21 @@ def verify_registration(repo, level0_root, obj):
         parent_rel = str(Path(row["path"]).parent)
         parent_rows = [item for item in entries if isinstance(item, dict) and item.get("path") == parent_rel
                        and item.get("level") == 1 and item.get("active") is True]
-        if len(parent_rows) != 1 or parent_path != repo.parent / ROOT:
+        expected_parent = workspace_root / parent_rel
+        if len(parent_rows) != 1 or parent_path != expected_parent / ROOT or repo.parent != expected_parent:
             fail("Level-2 parent is not its registered Level-1 repository", "NeedsClarification")
+        if Path(git_value(expected_parent, "rev-parse", "--show-toplevel")).resolve() != expected_parent.resolve():
+            fail("Level-2 parent Git top-level differs from trusted workspace path", "NeedsClarification")
         if git_value(parent_path.parent, "remote", "get-url", "origin") != parent_rows[0].get("remote"):
             fail("Level-1 parent origin differs from registry", "NeedsClarification")
     return {"registryPath": str(registry), "registryCommit": git_value(level0_root, "rev-parse", "HEAD"),
-            "registrySha256": digest(registry_bytes), "repositoryId": row.get("id"),
+            "registrySha256": digest(registry_bytes), "workspaceRoot": str(workspace_root),
+            "canonicalRepository": str(repo), "repositoryId": row.get("id"),
             "registeredRowSha256": digest(json.dumps(row, sort_keys=True, separators=(",", ":")).encode())}
 
 
-def context_from(path, repo, level0_root):
-    data = safe_file(path)
+def context_from(path, repo, level0_root, workspace_root=None):
+    data = safe_file(path, MAX_CONTEXT)
     if data is None:
         fail("context file missing")
     try:
@@ -182,20 +212,18 @@ def context_from(path, repo, level0_root):
         parent_path = Path(parent["path"])
         if parent_path.name != "constitution.md" or has_link_component(parent_path):
             fail("parent path traverses a symlink")
+        obj["verifiedRegistration"] = verify_registration(repo, level0_root, workspace_root, obj)
         parent_bytes = safe_file(parent_path)
         if parent_bytes is None or digest(parent_bytes) != parent["sha256"]:
             fail("parent bytes do not match bound hash")
         try:
             head = subprocess.run(["git", "-C", str(parent_path.parent), "rev-parse", "HEAD"],
                                   text=True, capture_output=True, check=True).stdout.strip()
-            tracked = subprocess.run(["git", "-C", str(parent_path.parent), "show",
-                                      f"{parent['commit']}:constitution.md"],
-                                     capture_output=True, check=True).stdout
+            tracked = committed_bytes(parent_path.parent, "constitution.md", parent["commit"])
         except (OSError, subprocess.CalledProcessError):
             fail("parent commit is not available in its repository")
         if head != parent["commit"] or not matches_committed(parent_bytes, tracked):
             fail("parent HEAD or committed bytes do not match binding")
-        obj["verifiedRegistration"] = verify_registration(repo, level0_root, obj)
     elif obj.get("parent"):
         fail("level 0 cannot declare a parent")
     if obj["level"] == 2:
@@ -208,11 +236,13 @@ def context_from(path, repo, level0_root):
 
 
 def validate_candidate(data, ctx):
+    if len(data) > MIB:
+        fail("candidate size exceeds limit")
     try:
         text = data.decode("utf-8")
     except UnicodeError:
         fail("candidate is not UTF-8")
-    if len(data) > 1024 * 1024 or "\x00" in text or MARKER in text:
+    if "\x00" in text or MARKER in text:
         fail("candidate size or encoding invalid")
     if re.search(r"\[[A-Z][A-Z0-9_]+\]", text):
         fail("unresolved template placeholder")
@@ -253,16 +283,161 @@ def marker(ctx):
                "parent": {"sha256": parent["sha256"], "commit": parent["commit"]} if parent else None,
                "projectName": ctx["projectName"],
                "registration": {"repositoryId": registration["repositoryId"],
-                                "registeredRowSha256": registration["registeredRowSha256"]} if registration else None,
-               "addenda": [{"presetId": entry["presetId"], "sha256": entry["sha256"]}
+                                "registeredRowSha256": registration["registeredRowSha256"],
+                                "workspaceRoot": registration["workspaceRoot"],
+                                "canonicalRepository": registration["canonicalRepository"]} if registration else None,
+               "addenda": [{"presetId": entry["presetId"], "sha256": entry["sha256"],
+                            "manifestSha256": entry["manifestSha256"], "file": entry["file"]}
                            for entry in ctx.get("addenda", [])]}
-    return (MARKER + json.dumps(binding, sort_keys=True, separators=(",", ":")) + " -->\n").encode()
+    raw = json.dumps(binding, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+    encoded = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    return (MARKER + encoded + " -->\n").encode("ascii")
 
 
 def pair(repo):
     for folder in (repo, repo / ".specify", repo / ".specify/memory"):
         safe_directory(folder)
     return safe_file(repo / ROOT), safe_file(repo / MIRROR)
+
+
+def manifest_scalar(value):
+    value = value.strip()
+    if value.startswith('"'):
+        match = re.fullmatch(r'("(?:[^"\\]|\\.)*")(?:\s+#.*)?', value)
+        if not match:
+            fail("unsupported preset manifest scalar", "NeedsClarification")
+        try:
+            parsed = json.loads(match.group(1))
+        except json.JSONDecodeError:
+            fail("unsupported preset manifest scalar", "NeedsClarification")
+    elif value.startswith("'"):
+        match = re.fullmatch(r"'((?:[^']|'')*)'(?:\s+#.*)?", value)
+        if not match:
+            fail("unsupported preset manifest scalar", "NeedsClarification")
+        parsed = match.group(1).replace("''", "'")
+    else:
+        parsed = value.split(" #", 1)[0].strip()
+        if not re.fullmatch(r"[A-Za-z0-9._/-]+", parsed):
+            fail("unsupported preset manifest scalar", "NeedsClarification")
+    if not isinstance(parsed, str) or not parsed:
+        fail("invalid preset manifest scalar", "NeedsClarification")
+    return parsed
+
+
+def manifest_flow_mapping(value):
+    if not value.startswith("{") or not value.endswith("}"):
+        fail("unsupported flow template mapping", "NeedsClarification")
+    parts = []
+    start = 1
+    index = 1
+    quote = None
+    while index < len(value) - 1:
+        char = value[index]
+        if quote == '"' and char == "\\":
+            index += 2
+            continue
+        if quote == "'" and char == "'" and index + 1 < len(value) - 1 and value[index + 1] == "'":
+            index += 2
+            continue
+        if char in ("'", '"'):
+            if quote is None:
+                quote = char
+            elif quote == char:
+                quote = None
+        elif char == "," and quote is None:
+            parts.append(value[start:index].strip())
+            start = index + 1
+        index += 1
+    if quote is not None:
+        fail("unterminated flow template scalar", "NeedsClarification")
+    parts.append(value[start:-1].strip())
+    result = {}
+    for part in parts:
+        match = re.fullmatch(r"([a-z][a-z0-9_-]*):\s*(.+)", part)
+        if not match or match.group(1) in result:
+            fail("invalid or duplicate flow template field", "NeedsClarification")
+        key, raw = match.groups()
+        result[key] = manifest_scalar(raw) if key in ("name", "type", "file") else raw
+    return result
+
+
+def manifest_templates(data):
+    try:
+        lines = data.decode("utf-8").splitlines()
+    except UnicodeError:
+        fail("installed preset manifest is not UTF-8", "NeedsClarification")
+    provides = []
+    for index, line in enumerate(lines):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if line.startswith((" ", "\t")):
+            continue
+        match = re.fullmatch(r"([a-z][a-z0-9_-]*):(?:\s*(.*))?", line)
+        if not match:
+            fail("unsupported top-level preset manifest syntax", "NeedsClarification")
+        if match.group(1) == "provides":
+            if match.group(2):
+                fail("unsupported provides mapping", "NeedsClarification")
+            provides.append(index)
+    if len(provides) > 1:
+        fail("duplicate provides mapping", "NeedsClarification")
+    if not provides:
+        return []
+    start = provides[0] + 1
+    end = next((i for i in range(start, len(lines)) if lines[i].strip() and
+                not lines[i].lstrip().startswith("#") and not lines[i].startswith(" ")), len(lines))
+    section = lines[start:end]
+    templates_start = None
+    templates_end = None
+    for i, line in enumerate(section):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if line.startswith("  ") and not line.startswith("   "):
+            match = re.fullmatch(r"  ([a-z][a-z0-9_-]*):(?:\s*(.*))?", line)
+            if not match:
+                fail("unsupported provides entry", "NeedsClarification")
+            if match.group(1) == "templates":
+                if templates_start is not None or match.group(2):
+                    fail("duplicate or unsupported templates list", "NeedsClarification")
+                templates_start = i + 1
+            elif templates_start is not None and templates_end is None:
+                templates_end = i
+        elif templates_start is None and not line.startswith("    "):
+            fail("unsupported provides indentation", "NeedsClarification")
+    if templates_start is None:
+        return []
+    body = section[templates_start:templates_end]
+    entries = []
+    current = None
+    for line in body:
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if line.startswith("    - "):
+            if current is not None:
+                entries.append(current)
+            field = line[6:]
+            if field.startswith("{"):
+                entries.append(manifest_flow_mapping(field))
+                current = None
+                continue
+            current = {}
+        elif line.startswith("      ") and not line.startswith("       ") and current is not None:
+            field = line[6:]
+        else:
+            fail("unsupported templates syntax", "NeedsClarification")
+        match = re.fullmatch(r"([a-z][a-z0-9_-]*):\s*(.+)", field)
+        if not match or match.group(1) in current:
+            fail("invalid or duplicate template field", "NeedsClarification")
+        key, value = match.groups()
+        current[key] = manifest_scalar(value) if key in ("name", "type", "file") else value
+    if current is not None:
+        entries.append(current)
+    if len(entries) > MAX_PRESET_COUNT or any(not all(k in item for k in ("name", "type", "file")) for item in entries):
+        fail("incomplete templates list", "NeedsClarification")
+    names = [entry["name"] for entry in entries]
+    if len(names) != len(set(names)):
+        fail("duplicate template name", "NeedsClarification")
+    return entries
 
 
 def installed_addenda(repo):
@@ -272,37 +447,44 @@ def installed_addenda(repo):
             fail("unsafe preset directory")
         return []
     safe_directory(base)
+    items = []
+    for item in base.iterdir():
+        items.append(item)
+        if len(items) > MAX_PRESET_COUNT:
+            fail("too many installed preset entries", "NeedsClarification")
     found = []
-    for item in sorted(base.iterdir()):
-        if item.is_symlink():
-            fail("symlink preset directory")
+    total_bytes = 0
+    for item in sorted(items):
+        if has_link_component(item):
+            fail("unsafe preset directory")
         if item.is_dir():
-            manifest = safe_file(item / "preset.yml")
-            if not manifest:
+            if item.name == ".cache":
                 continue
-            try:
-                manifest_text = manifest.decode("utf-8")
-            except UnicodeError:
-                fail("installed preset manifest is not UTF-8")
-            for block in re.split(r"(?m)^    - type:", manifest_text)[1:]:
-                if not re.search(r'(?m)^\s+name: "?constitution-template"?\s*$', block):
+            manifest = safe_file(item / "preset.yml", MAX_MANIFEST)
+            if manifest is None:
+                fail("installed preset manifest missing", "NeedsClarification")
+            for entry in manifest_templates(manifest):
+                if entry["name"] != "constitution-template":
                     continue
-                match = re.search(r'(?m)^\s+file: "([^"]+)"\s*$', block)
-                if not match:
-                    fail("constitution addendum path missing")
-                relative = Path(match.group(1))
+                if entry["type"] != "template":
+                    fail("constitution addendum has wrong type", "NeedsClarification")
+                relative = Path(entry["file"])
                 payload_path = item / relative
                 if relative.is_absolute() or ".." in relative.parts or has_link_component(payload_path):
                     fail("unsafe constitution addendum path")
-                payload = safe_file(payload_path)
+                payload = safe_file(payload_path, MAX_ADDENDUM)
                 if payload is None:
                     fail("constitution addendum missing")
+                total_bytes += len(payload)
+                if total_bytes > MAX_ADDENDA_TOTAL:
+                    fail("installed addenda exceed aggregate size limit")
                 try:
                     normative = [line.strip() for line in payload.decode("utf-8").splitlines()
                                  if re.search(r"\bMUST\b", line)]
                 except UnicodeError:
                     fail("constitution addendum is not UTF-8")
-                found.append({"presetId": item.name, "sha256": digest(payload), "mustRules": normative})
+                found.append({"presetId": item.name, "manifestSha256": digest(manifest),
+                              "file": relative.as_posix(), "sha256": digest(payload), "mustRules": normative})
     return found
 
 
@@ -374,6 +556,8 @@ def main():
     parser.add_argument("--context", required=True, type=Path)
     parser.add_argument("--level0-root", type=Path,
                         help="Operator-selected trusted Level-0 source checkout, required for levels 1 and 2")
+    parser.add_argument("--workspace-root", type=Path,
+                        help="Operator-selected trusted workspace root, required for levels 1 and 2")
     parser.add_argument("--candidate", type=Path)
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--approved-sha256")
@@ -386,14 +570,15 @@ def main():
         if not args.repo.is_absolute() or has_link_component(args.repo):
             fail("absolute, non-symlink repository path required")
         repo = args.repo
-        ctx = context_from(args.context, repo, args.level0_root)
+        ctx = context_from(args.context, repo, args.level0_root, args.workspace_root)
         result.update(level=ctx["level"], repositoryMode=ctx["repositoryMode"], parent=ctx.get("parent"),
                       registration=ctx.get("verifiedRegistration"), contextSha256=ctx["_contextSha256"])
         root, memory = pair(repo)
         result["rootSha256"] = digest(root) if root is not None else None
         result["memorySha256"] = digest(memory) if memory is not None else None
         ctx["addenda"] = installed_addenda(repo)
-        result["installedAddenda"] = [{"presetId": entry["presetId"], "sha256": entry["sha256"]}
+        result["installedAddenda"] = [{"presetId": entry["presetId"], "sha256": entry["sha256"],
+                                       "manifestSha256": entry["manifestSha256"], "file": entry["file"]}
                                       for entry in ctx["addenda"]]
         charter = repo / ".specify/charter"
         if (charter.exists() or charter.is_symlink()) and args.operation in ("create", "update"):
@@ -411,7 +596,7 @@ def main():
         if args.operation in ("create", "update"):
             if not args.candidate:
                 fail("candidate required")
-            candidate = safe_file(args.candidate)
+            candidate = safe_file(args.candidate, MIB)
             if candidate is None:
                 fail("candidate missing")
             new_version = validate_candidate(candidate, ctx)
@@ -434,7 +619,7 @@ def main():
                     fail("parent changed before apply")
                 payload = candidate.rstrip(b"\n") + b"\n\n" + marker(ctx)
                 def preflight():
-                    observed = context_from(args.context, repo, args.level0_root)
+                    observed = context_from(args.context, repo, args.level0_root, args.workspace_root)
                     if observed != {key: value for key, value in ctx.items() if key != "addenda"}:
                         fail("context or registration changed during apply")
                     if installed_addenda(repo) != ctx["addenda"]:
