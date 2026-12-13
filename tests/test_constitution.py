@@ -240,7 +240,7 @@ class ConstitutionTests(unittest.TestCase):
             "--apply", "--approved-sha256", old)
         self.assertEqual(j["result"], "Pass", p.stderr)
         current = j["rootSha256"]
-        self.candidate.write_text(self.candidate.read_text().replace("0.1.0", "0.1.1"))
+        self.candidate.write_text(self.candidate.read_text().replace("0.1.0", "0.1.2"))
         new = hashlib.sha256(self.candidate.read_bytes()).hexdigest()
         p, j = self.run_engine("update", "--candidate", str(self.candidate),
             "--apply", "--approved-sha256", new, "--expected-sha256", "0" * 64)
@@ -412,7 +412,7 @@ class ConstitutionTests(unittest.TestCase):
             module.write_sbom(b"safe\n")
             with self.assertRaises(FileExistsError):
                 module.write_sbom(b"replacement\n")
-        output = self.repo / "dist/constitution-governance-v0.1.1.spdx.json"
+        output = self.repo / "dist/constitution-governance-v0.1.2.spdx.json"
         self.assertEqual(output.read_bytes(), b"safe\n")
         self.assertEqual(output.stat().st_mode & 0o777, 0o600)
 
@@ -710,6 +710,34 @@ class ConstitutionTests(unittest.TestCase):
         self.assertEqual(result["result"], "Blocked", result)
         self.assertIn("symlink", result["issues"][0])
 
+    @unittest.skipIf(os.name == "nt", "POSIX descriptor walk fixture")
+    def test_file_read_stays_on_opened_directory_during_ancestor_swap(self):
+        spec = importlib.util.spec_from_file_location("constitution_governance", ENGINE)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        selected = Path(self.temp.name) / "selected"
+        selected.mkdir()
+        (selected / "candidate.md").write_bytes(b"selected bytes")
+        other = Path(self.temp.name) / "other"
+        other.mkdir()
+        (other / "candidate.md").write_bytes(b"other bytes")
+        held = Path(self.temp.name) / "held"
+        original_open = os.open
+        swapped = False
+
+        def swap_before_final_open(name, flags, *args, **kwargs):
+            nonlocal swapped
+            if name == "candidate.md" and not swapped:
+                swapped = True
+                selected.rename(held)
+                selected.symlink_to(other, target_is_directory=True)
+            return original_open(name, flags, *args, **kwargs)
+
+        with mock.patch.object(module.os, "open", side_effect=swap_before_final_open):
+            data = module.safe_file(selected / "candidate.md")
+        self.assertTrue(swapped)
+        self.assertEqual(data, b"selected bytes")
+
     @unittest.skipUnless(os.name == "nt", "Windows ACL fixture")
     def test_windows_lower_trust_write_acl_blocks_apply(self):
         subprocess.run(["icacls", str(self.repo), "/grant", "*S-1-5-32-545:(OI)(CI)M"],
@@ -727,13 +755,13 @@ class ConstitutionTests(unittest.TestCase):
         self.assertIn("  publish:", workflow)
         self.assertIn("needs: build", workflow)
         self.assertIn("git archive --format=zip", workflow)
-        self.assertIn('cmp "$RUNNER_TEMP/constitution-governance-v0.1.1.zip"', workflow)
+        self.assertIn('cmp "$RUNNER_TEMP/constitution-governance-v0.1.2.zip"', workflow)
         publish = workflow.split("  publish:\n", 1)[1]
         self.assertNotIn("python scripts/build_release_evidence.py", publish)
         self.assertIn("python -I -", publish)
         self.assertIn('cd "$RUNNER_TEMP"', publish)
         self.assertNotIn("dist/*", publish)
-        self.assertIn("tags: ['v0.1.1']", workflow)
+        self.assertIn("tags: ['v0.1.2']", workflow)
         self.assertIn("assert sbom ==", publish)
         self.assertIn('read_bytes() == checksums', publish)
         self.assertIn('test "$actual_files" = "$expected_files"', publish)

@@ -1,18 +1,18 @@
 # Constitution Governance / Verfassungs-Governance
 
-Spec Kit Preset v0.1.1 fuer die Erstellung und Pflege von Verfassungen in
+Spec Kit Preset v0.1.2 fuer die Erstellung und Pflege von Verfassungen in
 Level-0-, Level-1- und Level-2-Repositories. Es funktioniert auch nach der
 Registrierung eines extern erstellten Git-Repositories oder Forks. Der
 vorhandene Spec-Kit-Befehl `speckit.constitution` ist keine Voraussetzung.
 
-*Spec Kit preset v0.1.1 for creating and maintaining Level 0, 1 and 2
+*Spec Kit preset v0.1.2 for creating and maintaining Level 0, 1 and 2
 constitutions, including registered external Git repositories and forks. It
 does not require the core `speckit.constitution` command.*
 
 ## Installation / Installation
 
 ```bash
-specify preset add --from https://github.com/hindermath/spec-kit-preset-constitution-governance/archive/refs/tags/v0.1.1.zip --priority 5
+specify preset add --from https://github.com/hindermath/spec-kit-preset-constitution-governance/archive/refs/tags/v0.1.2.zip --priority 5
 specify preset list
 specify preset info constitution-governance
 specify preset resolve constitution-governance-draft
@@ -103,6 +103,10 @@ Links, Referenzdefinitionen, Tab-Einrueckung und Durchstreichungen in normativen
 verlangen ebenfalls Klaerung. Git wird auf beiden Plattformen nur ueber eine
 gepruefte absolute Installation gestartet; bei abweichender Installation kann
 der Betreiber `CONSTITUTION_GIT` auf die vertrauenswuerdige Git-Datei setzen.
+Git-Provenienzaufrufe sind auf feste Unterbefehle und gebundene Referenzen
+begrenzt. POSIX-Dateilesen oeffnet jede Pfadkomponente relativ zu einem
+Verzeichnis-Deskriptor ohne Symlink-Folge; unter Windows wird der private
+Elternordner waehrend des Lesens durch einen Handle gegen Umbenennung gehalten.
 Der SBOM-Generator ist auf den POSIX-Release-Runner begrenzt und schreibt
 exklusiv ueber gebundene Verzeichnis-Deskriptoren.
 Ein harter Absturz kann eine Sperre oder einen halbfertigen Dateisatz
@@ -121,7 +125,10 @@ inspection. The persisted marker binds the complete context and verified
 registration state. Windows apply rejects lower-trust writable directories
 and verifies rollback from in-memory originals. Both platforms invoke only an
 absolute trusted Git installation; operators with a custom installation may set
-`CONSTITUTION_GIT`. Normative links, references, tab indentation and strikethrough require
+`CONSTITUTION_GIT`. Git provenance calls use fixed subcommands and bound
+references. POSIX reads walk directory descriptors without following links;
+Windows pins the private parent directory while reading. Normative links,
+references, tab indentation and strikethrough require
 clarification. The SBOM builder runs on POSIX only. Ambiguous indented MUST rules
 and MUST inside code spans need clarification; unsupported manifest indentation
 is rejected. Installation grants no delivery authority.*
