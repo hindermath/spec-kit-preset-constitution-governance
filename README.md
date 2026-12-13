@@ -1,18 +1,18 @@
 # Constitution Governance / Verfassungs-Governance
 
-Spec Kit Preset v0.1.0 fuer die Erstellung und Pflege von Verfassungen in
+Spec Kit Preset v0.1.1 fuer die Erstellung und Pflege von Verfassungen in
 Level-0-, Level-1- und Level-2-Repositories. Es funktioniert auch nach der
 Registrierung eines extern erstellten Git-Repositories oder Forks. Der
 vorhandene Spec-Kit-Befehl `speckit.constitution` ist keine Voraussetzung.
 
-*Spec Kit preset v0.1.0 for creating and maintaining Level 0, 1 and 2
+*Spec Kit preset v0.1.1 for creating and maintaining Level 0, 1 and 2
 constitutions, including registered external Git repositories and forks. It
 does not require the core `speckit.constitution` command.*
 
 ## Installation / Installation
 
 ```bash
-specify preset add --from https://github.com/hindermath/spec-kit-preset-constitution-governance/archive/refs/tags/v0.1.0.zip --priority 5
+specify preset add --from https://github.com/hindermath/spec-kit-preset-constitution-governance/archive/refs/tags/v0.1.1.zip --priority 5
 specify preset list
 specify preset info constitution-governance
 specify preset resolve constitution-governance-draft
@@ -29,7 +29,9 @@ secret-scan hook with the same command; it requires `gitleaks`.
 1. Kontext aus dem Projekt und der Level-0-Registry erheben. Das
    [Kontextmuster](templates/context-template.json) zeigt die Pflichtfelder.
    Bei Level 1/2 den **vertrauenswuerdigen Level-0-Quellklon** als
-   `--level0-root /abs/level0` separat angeben. Der Validator gleicht
+   `--level0-root /abs/level0` und den vertrauenswuerdigen gemeinsamen
+   Repository-Root als `--workspace-root /abs/workspace` separat angeben.
+   Der Validator verlangt den exakten Registry-Pfad und gleicht
    Registry-Zeile, Git-Commit, Repository-Pfad und `origin` ab; bei Forks
    auch `upstream`. Der Level-0-Klon wird vom Bediener gewaehlt, nicht aus
    der Projekt-Kontextdatei uebernommen. Die Registry liegt unter
@@ -41,10 +43,11 @@ secret-scan hook with the same command; it requires `gitleaks`.
    `Get-FileHash draft.md -Algorithm SHA256`).
 4. Vorschau: `bash .specify/presets/constitution-governance/scripts/constitution-governance.sh
    create --repo /abs/repo --context context.json --candidate draft.md`
-   (fuer Level 1/2 mit `--level0-root /abs/level0`).
+   (fuer Level 1/2 mit `--level0-root /abs/level0 --workspace-root /abs/workspace`).
 5. Nach ausdruecklicher Freigabe mit `--apply --approved-sha256 KANDIDAT_HASH
    --approved-preview-sha256 VORSCHAU_HASH` ausfuehren. Der zweite Hash aus
-   `approvalSha256` bindet Kontext, Parent, Registry und Addenda der Vorschau.
+   `approvalSha256` bindet Zielrepository, Operation, beide Ausgangsdateien,
+   Kontext, Parent, Registry und Addenda der Vorschau.
    Auf Windows `pwsh -File scripts/constitution-governance.ps1` mit denselben
    Argumenten nutzen.
 6. `status` und `review` lesen; Update erfordert zusaetzlich
@@ -53,8 +56,10 @@ secret-scan hook with the same command; it requires `gitleaks`.
 *Collect explicit context, resolve installed addenda, draft a complete
 bilingual candidate, preview, approve its candidate and preview hashes, apply, then run Status
 and Review. Update additionally requires the existing root hash and a version
-increase. For Levels 1 and 2, select a trusted Level-0 checkout separately;
-its committed fleet registry binds the repository path, origin and fork
+increase. The preview hash binds the target repository, operation, current pair,
+context, parent and addenda. For Levels 1 and 2, select a trusted Level-0 checkout separately;
+its committed fleet registry and the separately selected workspace root bind
+the exact repository path, origin and fork
 upstream. The scripts do not invoke the core constitution command.*
 
 ## Ergebnis / Result
@@ -77,6 +82,29 @@ Der Validator prueft `MUST`-Zeilen der geerbten Verfassung und installierter
 Constitution-Addenda sowie deren Hash-Bindung. Fachliche Widersprueche und
 andere Regelstaerken benoetigen weiterhin einen semantischen Review. Die
 Kontextdatei enthaelt lokale absolute Pfade und gehoert nicht ins Repository.
+Der dauerhafte Marker bindet den vollstaendigen Kontext-Hash; Status und Review
+melden anschliessende Kontextabweichungen. Geerbte und installierte `MUST`-Regeln
+zaehlen nur als aktive Markdown-Zeilen, nicht in Kommentaren oder Code.
+Blockzitate und Raw-HTML sind in normativen Verfassungsquellen nicht unterstuetzt;
+der Validator meldet `NeedsClarification`. Die Vorschau bindet die komplette
+gepruefte Registry samt Commit, Parent-Zeile und validierten Remotes. Unter
+Windows sperren unsichere Verzeichnis-ACLs den Schreibvorgang; Rollback nutzt
+Originalbytes aus dem Prozess und verifiziert beide wiederhergestellten Dateien.
+Mehrzeilige Inline-Code-Spans werden als sichtbarer Text zusammengesetzt;
+`MUST` innerhalb eines Code-Spans und eingerueckte `MUST`-Zeilen mit
+mehrdeutigem Listen-/Code-Kontext verlangen Klaerung. Nicht unterstuetzte
+Manifest-Einrueckung wird abgewiesen, statt Addenda still zu uebergehen.
+Manifest-Addenda werden nur aus der dokumentierten YAML-Teilmenge gelesen;
+unbekannte Syntax fuehrt zu `NeedsClarification`. Eingabedateien, Git-Quellen
+und die gesamte Addenda-Menge besitzen Groessenlimits. Der Provenienzmarker
+enthaelt kodiertes, hashgebundenes JSON und kann keine aktiven Markdown-Zeilen
+einschleusen.
+Links, Referenzdefinitionen, Tab-Einrueckung und Durchstreichungen in normativen Quellen
+verlangen ebenfalls Klaerung. Git wird auf beiden Plattformen nur ueber eine
+gepruefte absolute Installation gestartet; bei abweichender Installation kann
+der Betreiber `CONSTITUTION_GIT` auf die vertrauenswuerdige Git-Datei setzen.
+Der SBOM-Generator ist auf den POSIX-Release-Runner begrenzt und schreibt
+exklusiv ueber gebundene Verzeichnis-Deskriptoren.
 Ein harter Absturz kann eine Sperre oder einen halbfertigen Dateisatz
 hinterlassen; dann Status und Dateiintegritaet manuell pruefen. Kein Commit,
 Push, Merge, Home Sync, Flottenrollout oder Community-Einreichung folgt aus
@@ -87,5 +115,13 @@ Die [Sicherheits-Anwendbarkeit](docs/security-applicability.md) grenzt
 Produkt und Entwicklungsinfrastruktur ab.
 
 *Unknown levels, parent sources and rule strength require human input. An
-active Charter configuration blocks writes. A hard crash requires manual
-inspection. Installation grants no delivery authority.*
+active Charter configuration blocks writes. Blockquotes and raw HTML are
+unsupported in normative constitutions. A hard crash requires manual
+inspection. The persisted marker binds the complete context and verified
+registration state. Windows apply rejects lower-trust writable directories
+and verifies rollback from in-memory originals. Both platforms invoke only an
+absolute trusted Git installation; operators with a custom installation may set
+`CONSTITUTION_GIT`. Normative links, references, tab indentation and strikethrough require
+clarification. The SBOM builder runs on POSIX only. Ambiguous indented MUST rules
+and MUST inside code spans need clarification; unsupported manifest indentation
+is rejected. Installation grants no delivery authority.*

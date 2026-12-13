@@ -3,12 +3,13 @@
 import datetime as dt
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 
 
 def git(*args):
@@ -16,13 +17,48 @@ def git(*args):
                           capture_output=True).stdout
 
 
+def write_sbom(payload):
+    if os.name == "nt":
+        raise SystemExit("release evidence requires the POSIX release runner")
+    flags = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0)
+    root_fd = os.open(ROOT, flags)
+    try:
+        root = os.fstat(root_fd)
+        if root.st_uid != os.geteuid() or root.st_mode & 0o022:
+            raise SystemExit("unsafe release repository directory")
+        try:
+            os.mkdir("dist", mode=0o700, dir_fd=root_fd)
+        except FileExistsError:
+            pass
+        dist_fd = os.open("dist", flags, dir_fd=root_fd)
+        try:
+            directory = os.fstat(dist_fd)
+            if directory.st_uid != os.geteuid() or directory.st_mode & 0o022:
+                raise SystemExit("unsafe release output directory")
+            name = "constitution-governance-v0.1.1.spdx.json"
+            fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+                         0o600, dir_fd=dist_fd)
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(payload)
+                stream.flush()
+                os.fsync(stream.fileno())
+        finally:
+            os.close(dist_fd)
+    finally:
+        os.close(root_fd)
+
+
 def main():
-    if len(sys.argv) != 2:
-        raise SystemExit("usage: build_release_evidence.py OUTPUT.json")
+    if os.name == "nt":
+        raise SystemExit("release evidence requires the POSIX release runner")
+    if len(sys.argv) != 1:
+        raise SystemExit("usage: build_release_evidence.py")
     commit = git("rev-parse", "HEAD").decode().strip()
     tag = git("describe", "--tags", "--exact-match").decode().strip()
+    if os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("GITHUB_REF") != f"refs/tags/v{VERSION}":
+        raise SystemExit("release trigger must be the exact v0.1.1 tag")
     if tag != f"v{VERSION}" or git("rev-parse", f"{tag}^{{commit}}").decode().strip() != commit:
-        raise SystemExit("HEAD must be the immutable v0.1.0 tag")
+        raise SystemExit("HEAD must be the immutable v0.1.1 tag")
     created = dt.datetime.fromtimestamp(int(git("show", "-s", "--format=%ct", "HEAD")),
                                         dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     paths = [p.decode() for p in git("ls-files", "-z").split(b"\0") if p]
@@ -46,9 +82,7 @@ def main():
                               "filesAnalyzed": True, "licenseConcluded": "MIT", "licenseDeclared": "MIT",
                               "copyrightText": "NOASSERTION"}],
                 "files": files, "relationships": relationships}
-    destination = Path(sys.argv[1])
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    write_sbom((json.dumps(document, indent=2, sort_keys=True) + "\n").encode("utf-8"))
     print(f"SPDX files: {len(files)} at {commit}")
 
 
