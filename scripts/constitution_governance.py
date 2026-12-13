@@ -72,7 +72,9 @@ def safe_file(path, limit=MAX_FILE):
 def safe_directory(path):
     if has_link_component(path) or not path.is_dir():
         fail(f"unsafe directory: {path}")
-    if os.name != "nt" and path.stat().st_mode & 0o022:
+    if os.name == "nt":
+        _windows_private_directory(path)
+    elif path.stat().st_mode & 0o022:
         fail(f"directory allows group or other writes: {path}", "NeedsClarification")
 
 
@@ -122,7 +124,6 @@ def active_markdown_lines(data):
     active = []
     comment = False
     fence = None
-    html_tag = None
     for source in text.splitlines():
         line = source
         if fence is not None:
@@ -147,25 +148,21 @@ def active_markdown_lines(data):
         if opening:
             fence = (opening.group(1)[0], len(opening.group(1)))
             continue
-        if html_tag is not None:
-            if re.search(r"</" + re.escape(html_tag) + r"\s*>", line, re.I):
-                html_tag = None
+        # A quote can have unprefixed lazy continuation lines. Reject the
+        # construct rather than treating those continuations as normative.
+        if re.match(r"^ {0,3}>", line):
+            fail("blockquote is unsupported in normative constitution source", "NeedsClarification")
+        if re.match(r"^( {4}|\t)", line):
             continue
-        if re.match(r"^( {4}|\t| {0,3}>)", line):
-            continue
-        raw_html = re.match(r"^ {0,3}<([A-Za-z][A-Za-z0-9]*)\b[^>]*>", line)
-        if raw_html:
-            tag = raw_html.group(1)
-            if not re.search(r"</" + re.escape(tag) + r"\s*>", line, re.I):
-                html_tag = tag
-            continue
-        if re.search(r"<[/!]?[A-Za-z][^>]*>", line):
-            continue
+        # Type-1 raw HTML may start with a bare '<script' before its '>'.
+        # No raw HTML is part of the supported normative grammar.
+        if re.match(r"^ {0,3}<[!/?A-Za-z]", line) or re.search(r"(?<![A-Za-z0-9_])<[/!]?[A-Za-z][^>]*>", line):
+            fail("raw HTML is unsupported in normative constitution source", "NeedsClarification")
         line = re.sub(r"(`+).*?\1", "", line)
         line = re.sub(r"~~.*?~~", "", line)
         if line.strip():
             active.append(line.strip())
-    if comment or fence is not None or html_tag is not None:
+    if comment or fence is not None:
         fail("unclosed inactive Markdown construct", "NeedsClarification")
     return active
 
@@ -211,17 +208,22 @@ def verify_registration(repo, level0_root, workspace_root, obj):
     row = matching[0]
     if Path(git_value(repo, "rev-parse", "--show-toplevel")).resolve() != repo.resolve():
         fail("repository Git top-level differs from trusted workspace path", "NeedsClarification")
-    if git_value(repo, "remote", "get-url", "origin") != row.get("remote"):
+    validated_origin = git_value(repo, "remote", "get-url", "origin")
+    if validated_origin != row.get("remote"):
         fail("repository origin differs from Level-0 registry", "NeedsClarification")
+    validated_upstream = None
     if obj["repositoryMode"] == "ExternalRegistered":
         kind = obj.get("externalKind")
         if kind not in ("Fork", "Manual"):
             fail("external repository kind missing", "NeedsClarification")
         if kind == "Fork":
             upstream = obj.get("upstreamUrl")
-            if not isinstance(upstream, str) or not upstream or git_value(repo, "remote", "get-url", "upstream") != upstream:
+            validated_upstream = git_value(repo, "remote", "get-url", "upstream")
+            if not isinstance(upstream, str) or not upstream or validated_upstream != upstream:
                 fail("fork upstream differs from approved context", "NeedsClarification")
     parent_path = Path(obj["parent"]["path"])
+    parent_row = None
+    validated_parent_origin = None
     if obj["level"] == 1:
         if parent_path != level0_root / ROOT:
             fail("Level-1 parent must be selected Level-0 constitution", "NeedsClarification")
@@ -234,12 +236,18 @@ def verify_registration(repo, level0_root, workspace_root, obj):
             fail("Level-2 parent is not its registered Level-1 repository", "NeedsClarification")
         if Path(git_value(expected_parent, "rev-parse", "--show-toplevel")).resolve() != expected_parent.resolve():
             fail("Level-2 parent Git top-level differs from trusted workspace path", "NeedsClarification")
-        if git_value(parent_path.parent, "remote", "get-url", "origin") != parent_rows[0].get("remote"):
+        parent_row = parent_rows[0]
+        validated_parent_origin = git_value(parent_path.parent, "remote", "get-url", "origin")
+        if validated_parent_origin != parent_row.get("remote"):
             fail("Level-1 parent origin differs from registry", "NeedsClarification")
     return {"registryPath": str(registry), "registryCommit": git_value(level0_root, "rev-parse", "HEAD"),
             "registrySha256": digest(registry_bytes), "workspaceRoot": str(workspace_root),
-            "canonicalRepository": str(repo), "repositoryId": row.get("id"),
-            "registeredRowSha256": digest(json.dumps(row, sort_keys=True, separators=(",", ":")).encode())}
+            "canonicalLevel0Root": str(level0_root), "canonicalRepository": str(repo),
+            "repositoryId": row.get("id"), "validatedOrigin": validated_origin,
+            "validatedUpstream": validated_upstream, "validatedParentOrigin": validated_parent_origin,
+            "registeredRowSha256": digest(json.dumps(row, sort_keys=True, separators=(",", ":")).encode()),
+            "parentRowSha256": digest(json.dumps(parent_row, sort_keys=True, separators=(",", ":")).encode())
+            if parent_row is not None else None}
 
 
 def context_from(path, repo, level0_root, workspace_root=None):
@@ -341,10 +349,7 @@ def marker(ctx):
                "level": ctx["level"], "repositoryMode": ctx["repositoryMode"],
                "parent": {"sha256": parent["sha256"], "commit": parent["commit"]} if parent else None,
                "projectName": ctx["projectName"],
-               "registration": {"repositoryId": registration["repositoryId"],
-                                "registeredRowSha256": registration["registeredRowSha256"],
-                                "workspaceRoot": registration["workspaceRoot"],
-                                "canonicalRepository": registration["canonicalRepository"]} if registration else None,
+               "registration": registration,
                "addenda": [{"presetId": entry["presetId"], "sha256": entry["sha256"],
                             "manifestSha256": entry["manifestSha256"], "file": entry["file"]}
                            for entry in ctx.get("addenda", [])]}
@@ -669,6 +674,96 @@ def _apply_pair_posix(repo, data, current, preflight=None):
             os.close(fd)
 
 
+def _windows_private_directory(path):
+    """Reject directories writable by any SID outside the operator/OS owners."""
+    import ctypes
+    from ctypes import wintypes
+    advapi = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+
+    def sid_string(pointer):
+        value = wintypes.LPWSTR()
+        convert = advapi.ConvertSidToStringSidW
+        convert.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.LPWSTR)]
+        convert.restype = wintypes.BOOL
+        if not convert(pointer, ctypes.byref(value)):
+            fail("cannot inspect Windows directory SID", "NeedsClarification")
+        try:
+            return value.value
+        finally:
+            kernel.LocalFree(ctypes.cast(value, ctypes.c_void_p))
+
+    token = wintypes.HANDLE()
+    open_token = advapi.OpenProcessToken
+    open_token.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+    open_token.restype = wintypes.BOOL
+    kernel.GetCurrentProcess.restype = wintypes.HANDLE
+    if not open_token(kernel.GetCurrentProcess(), 0x0008, ctypes.byref(token)):
+        fail("cannot inspect Windows operator token", "NeedsClarification")
+    try:
+        length = wintypes.DWORD()
+        get_token = advapi.GetTokenInformation
+        get_token.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p,
+                              wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+        get_token.restype = wintypes.BOOL
+        get_token(token, 1, None, 0, ctypes.byref(length))
+        if not length.value or length.value > 65536:
+            fail("invalid Windows operator token", "NeedsClarification")
+        buffer = ctypes.create_string_buffer(length.value)
+        if not get_token(token, 1, buffer, length, ctypes.byref(length)):
+            fail("cannot read Windows operator token", "NeedsClarification")
+        operator_sid = sid_string(ctypes.c_void_p.from_buffer(buffer).value)
+    finally:
+        kernel.CloseHandle(token)
+
+    owner = ctypes.c_void_p()
+    dacl = ctypes.c_void_p()
+    descriptor = ctypes.c_void_p()
+    get_security = advapi.GetNamedSecurityInfoW
+    get_security.argtypes = [wintypes.LPWSTR, wintypes.DWORD, wintypes.DWORD,
+                             ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p,
+                             ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p,
+                             ctypes.POINTER(ctypes.c_void_p)]
+    get_security.restype = wintypes.DWORD
+    if get_security(str(path), 1, 0x00000005, ctypes.byref(owner), None,
+                    ctypes.byref(dacl), None, ctypes.byref(descriptor)) != 0:
+        fail(f"cannot inspect Windows directory ACL: {path}", "NeedsClarification")
+    try:
+        trusted = {operator_sid, "S-1-5-18", "S-1-5-32-544", "S-1-3-0"}
+        if not owner.value or sid_string(owner) not in trusted or not dacl.value:
+            fail(f"Windows directory owner or DACL is unsafe: {path}", "NeedsClarification")
+
+        class AclSize(ctypes.Structure):
+            _fields_ = [("AceCount", wintypes.DWORD), ("AclBytesInUse", wintypes.DWORD),
+                        ("AclBytesFree", wintypes.DWORD)]
+
+        info = AclSize()
+        get_info = advapi.GetAclInformation
+        get_info.argtypes = [ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD]
+        get_info.restype = wintypes.BOOL
+        if not get_info(dacl, ctypes.byref(info), ctypes.sizeof(info), 2):
+            fail(f"cannot inspect Windows ACL entries: {path}", "NeedsClarification")
+        get_ace = advapi.GetAce
+        get_ace.argtypes = [ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p)]
+        get_ace.restype = wintypes.BOOL
+        write_rights = 0xD0156 | 0x40000000 | 0x10000000
+        for index in range(info.AceCount):
+            ace = ctypes.c_void_p()
+            if not get_ace(dacl, index, ctypes.byref(ace)):
+                fail(f"cannot inspect Windows ACL entry: {path}", "NeedsClarification")
+            ace_type = ctypes.c_ubyte.from_address(ace.value).value
+            if ace_type == 0:  # ACCESS_ALLOWED_ACE
+                mask = ctypes.c_uint32.from_address(ace.value + 4).value
+                ace_sid = sid_string(ace.value + 8)
+                if mask & write_rights and ace_sid not in trusted:
+                    fail(f"Windows directory grants lower-trust write access: {path}", "NeedsClarification")
+            elif ace_type not in (1, 2, 3, 10, 11, 12, 13):
+                # Unknown or object-specific allow ACEs cannot be safely evaluated.
+                fail(f"unsupported Windows ACL entry: {path}", "NeedsClarification")
+    finally:
+        kernel.LocalFree(descriptor)
+
+
 def _pin_windows_directory(path):
     import ctypes
     from ctypes import wintypes
@@ -730,6 +825,7 @@ def _apply_pair_windows_pinned(repo, data, current, preflight, pinned):
     lock_handle = _pin_windows_directory(lock)
     pinned.append(lock_handle)
     try:
+        safe_directory(lock)
         observed = pair(repo)
         if observed != current:
             fail("files changed after preview")
@@ -750,10 +846,8 @@ def _apply_pair_windows_pinned(repo, data, current, preflight, pinned):
             target = repo / relative
             if preflight:
                 preflight()
-            if current[i] is not None:
-                backup = lock / f"backup-{i}"
-                backup.write_bytes(current[i])
-                os.chmod(backup, 0o600)
+            if safe_file(staged[i]) != data:
+                fail("staged constitution bytes changed during apply")
             if target.is_symlink() or safe_file(target) != current[i]:
                 fail("target changed during apply")
             os.replace(staged[i], target)
@@ -767,7 +861,18 @@ def _apply_pair_windows_pinned(repo, data, current, preflight, pinned):
                 if current[i] is None:
                     target.unlink(missing_ok=True)
                 else:
-                    os.replace(lock / f"backup-{i}", target)
+                    fd, name = tempfile.mkstemp(prefix=".constitution-governance-rollback-",
+                                                dir=target.parent)
+                    with os.fdopen(fd, "wb") as stream:
+                        stream.write(current[i])
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                    rollback = Path(name)
+                    if safe_file(rollback) != current[i]:
+                        fail("rollback bytes changed before restoration")
+                    os.replace(rollback, target)
+            if pair(repo) != current:
+                fail("rollback did not restore approved source pair")
         except Exception:
             cleanup_lock = False
             raise
@@ -776,8 +881,6 @@ def _apply_pair_windows_pinned(repo, data, current, preflight, pinned):
         for staged_file in staged:
             staged_file.unlink(missing_ok=True)
         if cleanup_lock:
-            for name in ("backup-0", "backup-1"):
-                (lock / name).unlink(missing_ok=True)
             _close_windows_handle(lock_handle)
             pinned.remove(lock_handle)
             lock.rmdir()

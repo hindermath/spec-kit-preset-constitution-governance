@@ -265,7 +265,8 @@ class ConstitutionTests(unittest.TestCase):
             'provides:\n  templates:\n    - type: "template"\n'
             '      name: "constitution-template"\n      file: "templates/addendum.md"\n')
         (preset / "templates/addendum.md").write_text("## Rules\n\n" + rule + "\n")
-        for wrapper in ("~~~\n" + rule + "\n~~~\n", "    " + rule + "\n", "> " + rule + "\n"):
+        for wrapper in ("~~~\n" + rule + "\n~~~\n", "    " + rule + "\n", "> " + rule + "\n",
+                        "> A quote\n" + rule + "\n", "<script\n" + rule + "\n</script>\n"):
             self.candidate.write_text(original + "\n" + wrapper)
             _, result = self.run_engine("create", "--candidate", str(self.candidate))
             self.assertEqual(result["result"], "NeedsClarification", result)
@@ -320,6 +321,29 @@ class ConstitutionTests(unittest.TestCase):
         _, result = self.run_engine("create", "--candidate", str(self.candidate), "--apply",
                                     "--approved-sha256", sha,
                                     "--approved-preview-sha256", original_approval)
+        self.assertEqual(result["result"], "Blocked", result)
+        self.assertFalse((self.repo / "constitution.md").exists())
+
+    def test_level_two_registry_state_is_bound_to_preview(self):
+        parent, commit = self.make_parent(level=2)
+        context = json.loads(self.context.read_text())
+        context.update(level=2, parent={"path": str(parent),
+                       "sha256": hashlib.sha256(parent.read_bytes()).hexdigest(), "commit": commit},
+                       projectFacts={key: "Evidence" for key in (
+                           "runtime", "build", "test", "documentationAndA11y", "security", "agentSurfaces")})
+        self.context.write_text(json.dumps(context))
+        _, preview = self.run_engine("create", "--candidate", str(self.candidate))
+        self.assertEqual(preview["result"], "Pass", preview)
+        registry = self.level0_root / "scripts/config/agentic-workspace-fleet.json"
+        rows = json.loads(registry.read_text())
+        rows["targets"][0]["description"] = "Changed parent registration"
+        registry.write_text(json.dumps(rows))
+        subprocess.run(["git", "-C", str(self.level0_root), "add", str(registry)], check=True)
+        subprocess.run(["git", "-C", str(self.level0_root), "-c", "user.name=Test",
+                        "-c", "user.email=test@example.invalid", "commit", "-qm", "registry update"], check=True)
+        _, result = self.run_engine("create", "--candidate", str(self.candidate), "--apply",
+                                    "--approved-sha256", preview["candidateSha256"],
+                                    "--approved-preview-sha256", preview["approvalSha256"])
         self.assertEqual(result["result"], "Blocked", result)
         self.assertFalse((self.repo / "constitution.md").exists())
 
@@ -516,6 +540,14 @@ class ConstitutionTests(unittest.TestCase):
         self.assertEqual(result["result"], "Blocked", result)
         self.assertIn("symlink", result["issues"][0])
 
+    @unittest.skipUnless(os.name == "nt", "Windows ACL fixture")
+    def test_windows_lower_trust_write_acl_blocks_apply(self):
+        subprocess.run(["icacls", str(self.repo), "/grant", "*S-1-5-32-545:(OI)(CI)M"],
+                       check=True, capture_output=True, text=True)
+        _, result = self.run_engine("create", "--candidate", str(self.candidate))
+        self.assertEqual(result["result"], "NeedsClarification", result)
+        self.assertIn("lower-trust write", result["issues"][0])
+
     def test_release_actions_are_pinned_and_publish_is_separate(self):
         workflow = (ENGINE.parents[1] / ".github/workflows/release.yml").read_text()
         for line in workflow.splitlines():
@@ -528,6 +560,10 @@ class ConstitutionTests(unittest.TestCase):
         self.assertIn('cmp "$RUNNER_TEMP/constitution-governance-v0.1.1.zip"', workflow)
         publish = workflow.split("  publish:\n", 1)[1]
         self.assertNotIn("python scripts/build_release_evidence.py", publish)
+        self.assertIn("python -I -", publish)
+        self.assertIn('cd "$RUNNER_TEMP"', publish)
+        self.assertNotIn("dist/*", publish)
+        self.assertIn('test "$actual_files" = "$expected_files"', publish)
         self.assertIn("remote_ref=", publish)
         self.assertIn("EXPECTED_TAG_OBJECT", publish)
 

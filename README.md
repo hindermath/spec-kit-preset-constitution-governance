@@ -84,7 +84,12 @@ andere Regelstaerken benoetigen weiterhin einen semantischen Review. Die
 Kontextdatei enthaelt lokale absolute Pfade und gehoert nicht ins Repository.
 Der dauerhafte Marker bindet den vollstaendigen Kontext-Hash; Status und Review
 melden anschliessende Kontextabweichungen. Geerbte und installierte `MUST`-Regeln
-zaehlen nur als aktive Markdown-Zeilen, nicht in Kommentaren, Zitaten oder Code.
+zaehlen nur als aktive Markdown-Zeilen, nicht in Kommentaren oder Code.
+Blockzitate und Raw-HTML sind in normativen Verfassungsquellen nicht unterstuetzt;
+der Validator meldet `NeedsClarification`. Die Vorschau bindet die komplette
+gepruefte Registry samt Commit, Parent-Zeile und validierten Remotes. Unter
+Windows sperren unsichere Verzeichnis-ACLs den Schreibvorgang; Rollback nutzt
+Originalbytes aus dem Prozess und verifiziert beide wiederhergestellten Dateien.
 Manifest-Addenda werden nur aus der dokumentierten YAML-Teilmenge gelesen;
 unbekannte Syntax fuehrt zu `NeedsClarification`. Eingabedateien, Git-Quellen
 und die gesamte Addenda-Menge besitzen Groessenlimits. Der Provenienzmarker
@@ -100,6 +105,8 @@ Die [Sicherheits-Anwendbarkeit](docs/security-applicability.md) grenzt
 Produkt und Entwicklungsinfrastruktur ab.
 
 *Unknown levels, parent sources and rule strength require human input. An
-active Charter configuration blocks writes. A hard crash requires manual
-inspection. The persisted marker binds the complete context hash, and inactive
-Markdown cannot satisfy mandatory rules. Installation grants no delivery authority.*
+active Charter configuration blocks writes. Blockquotes and raw HTML are
+unsupported in normative constitutions. A hard crash requires manual
+inspection. The persisted marker binds the complete context and verified
+registration state. Windows apply rejects lower-trust writable directories
+and verifies rollback from in-memory originals. Installation grants no delivery authority.*
