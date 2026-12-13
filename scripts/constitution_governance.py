@@ -10,7 +10,6 @@ import os
 from pathlib import Path
 import re
 import secrets
-import shutil
 import stat
 import subprocess
 import sys
@@ -116,10 +115,21 @@ def has_link_component(path):
 
 def git_executable():
     if os.name != "nt":
-        candidate = shutil.which("git")
-        if not candidate:
-            fail("trusted Git executable is unavailable", "NeedsClarification")
-        return os.path.realpath(candidate)
+        override = os.environ.get("CONSTITUTION_GIT")
+        candidates = [Path(override)] if override else [Path("/usr/bin/git")]
+        for candidate in candidates:
+            if not candidate.is_absolute() or has_link_component(candidate):
+                continue
+            try:
+                info = candidate.lstat()
+            except OSError:
+                continue
+            if (not stat.S_ISREG(info.st_mode) or info.st_mode & 0o022 or
+                    info.st_uid not in (0, os.geteuid())):
+                continue
+            trusted_root_identity(candidate.parent)
+            return str(candidate)
+        fail("operator-trusted absolute Git executable is unavailable", "NeedsClarification")
     # Windows process search includes locations outside PATH. Never pass a
     # bare executable name while processing repository-controlled content.
     override = os.environ.get("CONSTITUTION_GIT")
@@ -225,6 +235,8 @@ def active_markdown_lines(data):
             fail("comment marker inside multiline code span needs review", "NeedsClarification")
         if comment:
             end = line.find("-->")
+            if "--" in line[:end if end >= 0 else None]:
+                fail("malformed Markdown comment needs review", "NeedsClarification")
             if end < 0:
                 continue
             line = line[end + 3:]
@@ -232,6 +244,9 @@ def active_markdown_lines(data):
         while "<!--" in line:
             start = line.find("<!--")
             end = line.find("-->", start + 4)
+            body = line[start + 4:end if end >= 0 else None]
+            if body.startswith((">", "-")) or "--" in body or (end >= 0 and body.endswith("-")):
+                fail("malformed Markdown comment needs review", "NeedsClarification")
             if end < 0:
                 line = line[:start]
                 comment = True
@@ -299,6 +314,8 @@ def active_markdown_lines(data):
         if (re.match(r"^ {0,3}\[[^]]+\]:", plain) or
                 "](" in plain or "][" in plain):
             fail("Markdown links or references need explicit review", "NeedsClarification")
+        if re.search(r"<\s*/?\s*(?:script|pre|style|textarea)(?:\s|>|$)", plain, re.IGNORECASE):
+            fail("raw HTML block needs explicit review", "NeedsClarification")
         if re.match(r"^ {0,3}<[!/?A-Za-z]", plain) or re.search(r"(?<![A-Za-z0-9_])<[/!]?[A-Za-z][^>]*>", plain):
             fail("raw HTML is unsupported in normative constitution source", "NeedsClarification")
         line = "".join(part for part, _ in pending)
@@ -771,12 +788,7 @@ def _repository_identity(repo):
             return _windows_directory_identity(handle)
         finally:
             _close_windows_handle(handle)
-    fd = _bound_repository(repo)
-    try:
-        opened = os.fstat(fd)
-        return [opened.st_dev, opened.st_ino]
-    finally:
-        os.close(fd)
+    return trusted_root_identity(repo)
 
 
 def _bound_file(parent_fd, name):
@@ -1012,6 +1024,36 @@ def _close_windows_handle(handle):
         fail("cannot release pinned Windows directory", "NeedsClarification")
 
 
+def _pin_windows_validation_roots(repo, context_path, level0_root, workspace_root):
+    paths = [repo, level0_root, workspace_root]
+    context = safe_file(context_path, MAX_CONTEXT)
+    if context is not None:
+        try:
+            parent = json.loads(context).get("parent")
+            if isinstance(parent, dict) and isinstance(parent.get("path"), str):
+                parent_path = Path(parent["path"])
+                if parent_path.is_absolute() and parent_path.parent.is_dir():
+                    paths.append(parent_path.parent)
+        except (ValueError, TypeError):
+            pass
+    handles = []
+    seen = set()
+    try:
+        for path in paths:
+            if path is None or not path.is_absolute():
+                continue
+            for directory in reversed((path, *path.parents)):
+                if directory in seen:
+                    continue
+                handles.append(_pin_windows_directory(directory))
+                seen.add(directory)
+        return handles
+    except Exception:
+        for handle in reversed(handles):
+            _close_windows_handle(handle)
+        raise
+
+
 def _windows_directory_identity(handle):
     """Use the volume and stable file index of a no-follow directory handle."""
     import ctypes
@@ -1152,12 +1194,19 @@ def main():
     args = parser.parse_args()
     result = {"schemaVersion": "1.0", "operation": args.operation.title(), "result": "Blocked",
               "changedPaths": [], "plannedPaths": [], "issues": []}
+    pinned_roots = []
     try:
         if not args.repo.is_absolute() or has_link_component(args.repo):
             fail("absolute, non-symlink repository path required")
         repo = args.repo
+        if os.name == "nt":
+            pinned_roots = _pin_windows_validation_roots(repo, args.context,
+                                                         args.level0_root, args.workspace_root)
+        approved_repo_identity = _repository_identity(repo)
         ctx = context_from(args.context, repo, args.level0_root, args.workspace_root)
         ctx["_repoIdentity"] = _repository_identity(repo)
+        if ctx["_repoIdentity"] != approved_repo_identity:
+            fail("repository changed during validation", "NeedsClarification")
         result.update(level=ctx["level"], repositoryMode=ctx["repositoryMode"], parent=ctx.get("parent"),
                       registration=ctx.get("verifiedRegistration"), contextSha256=ctx["_contextSha256"])
         root, memory = pair(repo)
@@ -1225,6 +1274,9 @@ def main():
         result["issues"].append(str(exc))
     except (OSError, ValueError) as exc:
         result["issues"].append(f"I/O or data error: {exc}")
+    finally:
+        for handle in reversed(pinned_roots):
+            _close_windows_handle(handle)
     print(json.dumps(result, indent=2, sort_keys=True))
     return 0 if result["result"] == "Pass" else 1
 

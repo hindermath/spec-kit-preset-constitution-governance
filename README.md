@@ -100,9 +100,9 @@ und die gesamte Addenda-Menge besitzen Groessenlimits. Der Provenienzmarker
 enthaelt kodiertes, hashgebundenes JSON und kann keine aktiven Markdown-Zeilen
 einschleusen.
 Links, Referenzdefinitionen, Tab-Einrueckung und Durchstreichungen in normativen Quellen
-verlangen ebenfalls Klaerung. Unter Windows wird Git nur ueber eine gepruefte
-absolute Installation gestartet; bei abweichender Installation kann der
-Betreiber `CONSTITUTION_GIT` auf die vertrauenswuerdige `git.exe` setzen.
+verlangen ebenfalls Klaerung. Git wird auf beiden Plattformen nur ueber eine
+gepruefte absolute Installation gestartet; bei abweichender Installation kann
+der Betreiber `CONSTITUTION_GIT` auf die vertrauenswuerdige Git-Datei setzen.
 Der SBOM-Generator ist auf den POSIX-Release-Runner begrenzt und schreibt
 exklusiv ueber gebundene Verzeichnis-Deskriptoren.
 Ein harter Absturz kann eine Sperre oder einen halbfertigen Dateisatz
@@ -119,8 +119,8 @@ active Charter configuration blocks writes. Blockquotes and raw HTML are
 unsupported in normative constitutions. A hard crash requires manual
 inspection. The persisted marker binds the complete context and verified
 registration state. Windows apply rejects lower-trust writable directories
-and verifies rollback from in-memory originals. It invokes only an absolute
-trusted Git installation; operators with a custom installation may set
+and verifies rollback from in-memory originals. Both platforms invoke only an
+absolute trusted Git installation; operators with a custom installation may set
 `CONSTITUTION_GIT`. Normative links, references, tab indentation and strikethrough require
 clarification. The SBOM builder runs on POSIX only. Ambiguous indented MUST rules
 and MUST inside code spans need clarification; unsupported manifest indentation

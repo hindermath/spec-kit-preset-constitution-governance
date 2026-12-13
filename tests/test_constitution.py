@@ -318,6 +318,9 @@ class ConstitutionTests(unittest.TestCase):
                        b"The project M`U`ST retain approvals.\n",
                        b"[label](/reference \"\nThe project MUST retain approvals.\n\")\n",
                        b" \tThe project MUST retain approvals.\n",
+                       b"Policy <!--> The project MUST retain approvals. -->\n",
+                       b"Policy <!---> The project MUST retain approvals. -->\n",
+                       b"- <script\n  The project MUST retain approvals.\n",
                        b"`## Governance`\n", b"`### I. Integrity`\n"):
             with self.subTest(source=source), self.assertRaises(module.Rejected):
                 module.active_markdown_lines(source)
@@ -366,6 +369,31 @@ class ConstitutionTests(unittest.TestCase):
         (self.repo / "git.exe").write_bytes(b"not an executable")
         with mock.patch.dict(os.environ, {"PATH": str(self.repo) + os.pathsep + os.environ["PATH"]}):
             self.assertEqual(module.git_value(self.repo, "rev-parse", "--is-inside-work-tree"), "true")
+
+    @unittest.skipIf(os.name == "nt", "POSIX executable search fixture")
+    def test_posix_git_ignores_repository_path_entry(self):
+        spec = importlib.util.spec_from_file_location("constitution_governance", ENGINE)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        subprocess.run(["/usr/bin/git", "init", "-q", "-b", "main", str(self.repo)], check=True)
+        probe = self.repo / "git"
+        probe.write_text("#!/bin/sh\nexit 99\n")
+        probe.chmod(0o755)
+        with mock.patch.dict(os.environ, {"PATH": str(self.repo) + os.pathsep + os.environ["PATH"]}):
+            self.assertEqual(module.git_value(self.repo, "rev-parse", "--is-inside-work-tree"), "true")
+
+    @unittest.skipUnless(os.name == "nt", "Windows pinned-root fixture")
+    def test_windows_validation_holds_repository_against_rename(self):
+        spec = importlib.util.spec_from_file_location("constitution_governance", ENGINE)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        handles = module._pin_windows_validation_roots(self.repo, self.context, None, None)
+        try:
+            with self.assertRaises(OSError):
+                self.repo.rename(Path(self.temp.name) / "moved-repo")
+        finally:
+            for handle in reversed(handles):
+                module._close_windows_handle(handle)
 
     @unittest.skipIf(os.name == "nt", "POSIX directory-descriptor output fixture")
     def test_release_sbom_writer_rejects_symlink_and_existing_file(self):
