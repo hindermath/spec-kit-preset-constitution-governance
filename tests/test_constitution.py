@@ -406,6 +406,19 @@ class ConstitutionTests(unittest.TestCase):
                 module.safe_file(self.candidate, module.MIB)
         self.assertEqual(reads, [])
 
+    def test_candidate_path_with_symlink_ancestor_is_rejected(self):
+        outside = Path(self.temp.name) / "outside"
+        outside.mkdir()
+        (outside / "candidate.md").write_bytes(self.candidate.read_bytes())
+        linked = self.repo / "linked-input"
+        try:
+            linked.symlink_to(outside, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("directory symlink unavailable on this host")
+        _, result = self.run_engine("create", "--candidate", str(linked / "candidate.md"))
+        self.assertEqual(result["result"], "Blocked", result)
+        self.assertIn("symlink", result["issues"][0])
+
     def test_release_actions_are_pinned_and_publish_is_separate(self):
         workflow = (ENGINE.parents[1] / ".github/workflows/release.yml").read_text()
         for line in workflow.splitlines():

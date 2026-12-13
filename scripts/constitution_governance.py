@@ -44,6 +44,8 @@ def digest(data):
 
 
 def safe_file(path, limit=MAX_FILE):
+    if has_link_component(path):
+        fail(f"file path traverses a symlink or parent segment: {path}")
     try:
         mode = path.lstat().st_mode
     except FileNotFoundError:
