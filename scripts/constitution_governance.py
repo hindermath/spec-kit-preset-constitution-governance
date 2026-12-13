@@ -729,7 +729,8 @@ def _windows_private_directory(path):
                     ctypes.byref(dacl), None, ctypes.byref(descriptor)) != 0:
         fail(f"cannot inspect Windows directory ACL: {path}", "NeedsClarification")
     try:
-        trusted = {operator_sid, "S-1-5-18", "S-1-5-32-544", "S-1-3-0"}
+        # OWNER_RIGHTS (S-1-3-4) resolves to the already verified owner.
+        trusted = {operator_sid, "S-1-5-18", "S-1-5-32-544", "S-1-3-0", "S-1-3-4"}
         if not owner.value or sid_string(owner) not in trusted or not dacl.value:
             fail(f"Windows directory owner or DACL is unsafe: {path}", "NeedsClarification")
 
