@@ -155,7 +155,8 @@ class ConstitutionTests(unittest.TestCase):
 
         with mock.patch.object(module.os, "replace", side_effect=fail_second):
             with self.assertRaises(OSError):
-                module.apply_pair(self.repo, b"complete\n", (None, None))
+                module.apply_pair(self.repo, b"complete\n", (None, None),
+                                  expected_identity=module._repository_identity(self.repo))
         self.assertFalse((self.repo / "constitution.md").exists())
         self.assertFalse((self.repo / ".specify/memory/constitution.md").exists())
         self.assertFalse((self.repo / ".specify/.constitution-governance.lock").exists())
