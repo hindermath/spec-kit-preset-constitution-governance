@@ -5,8 +5,12 @@ on:
     branches: [main]
 permissions:
   contents: read
+concurrency:
+  group: preset-validation-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 jobs:
   validate:
+    timeout-minutes: 15
     strategy:
       matrix:
         os: [macos-latest, ubuntu-latest, windows-latest]
@@ -37,6 +41,7 @@ jobs:
           $out = & scripts/constitution-governance.ps1 --help
           if ($LASTEXITCODE -ne 0 -or -not ($out -match 'status')) { throw 'wrapper failed' }
   codeql:
+    timeout-minutes: 20
     runs-on: ubuntu-latest
     permissions:
       contents: read

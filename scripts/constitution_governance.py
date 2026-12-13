@@ -210,9 +210,20 @@ def active_markdown_lines(data):
         # Type-1 raw HTML may start with a bare '<script' before its '>'.
         # No raw HTML is part of the supported normative grammar.
         plain = "".join(part for part, is_code in pending if not is_code)
+        # Reference definitions may contain non-rendered multiline titles;
+        # link labels can split a visible MUST token. Both are outside the
+        # deliberately narrow grammar used for inherited rules.
+        if (re.match(r"^ {0,3}\[[^]]+\]:", plain) or
+                re.search(r"\[[^]]+\]\s*(?:\([^)]*\)|\[[^]]*\])", plain)):
+            fail("Markdown links or references need explicit review", "NeedsClarification")
         if re.match(r"^ {0,3}<[!/?A-Za-z]", plain) or re.search(r"(?<![A-Za-z0-9_])<[/!]?[A-Za-z][^>]*>", plain):
             fail("raw HTML is unsupported in normative constitution source", "NeedsClarification")
         line = "".join(part for part, _ in pending)
+        if ((line.startswith("# ") or line.startswith("## ") or line.startswith("### ") or
+             VERSION.fullmatch(line)) and line != plain):
+            fail("constitution structure inside code span needs review", "NeedsClarification")
+        if re.search(r"\bMUST\b", line) and not re.search(r"\bMUST\b", plain):
+            fail("MUST split by code span needs explicit review", "NeedsClarification")
         line = re.sub(r"~~.*?~~", "", line)
         # A visible keyword split by entities or emphasis must not disappear
         # from the inherited rule set through source-level tokenization.

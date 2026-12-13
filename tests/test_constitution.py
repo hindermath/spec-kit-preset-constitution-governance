@@ -309,6 +309,17 @@ class ConstitutionTests(unittest.TestCase):
             with self.subTest(source=source), self.assertRaises(module.Rejected):
                 module.normative_must_rules(source)
 
+    def test_reference_and_inline_code_cannot_supply_required_rules_or_structure(self):
+        spec = importlib.util.spec_from_file_location("constitution_governance", ENGINE)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        for source in (b"[rule]: /reference\n  \"The project MUST retain approvals.\"\n",
+                       b"The project M[U](/glossary)ST retain approvals.\n",
+                       b"The project M`U`ST retain approvals.\n",
+                       b"`## Governance`\n", b"`### I. Integrity`\n"):
+            with self.subTest(source=source), self.assertRaises(module.Rejected):
+                module.active_markdown_lines(source)
+
     def test_indented_manifest_root_cannot_hide_addendum(self):
         spec = importlib.util.spec_from_file_location("constitution_governance", ENGINE)
         module = importlib.util.module_from_spec(spec)
