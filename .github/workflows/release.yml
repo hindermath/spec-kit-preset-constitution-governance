@@ -56,8 +56,6 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     environment: release
-    env:
-      DIST_DIR: ${{ runner.temp }}/constitution-governance-release
     permissions:
       contents: write
       id-token: write
@@ -69,6 +67,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Prepare isolated artifact directory
+        env:
+          DIST_DIR: ${{ runner.temp }}/constitution-governance-release
         run: |
           test ! -e "$DIST_DIR"
           mkdir -m 700 "$DIST_DIR"
@@ -79,6 +79,7 @@ jobs:
           path: ${{ runner.temp }}/constitution-governance-release
       - name: Verify transferred artifacts
         env:
+          DIST_DIR: ${{ runner.temp }}/constitution-governance-release
           EXPECTED_ARCHIVE_SHA: ${{ needs.build.outputs.archive_sha }}
           EXPECTED_SBOM_SHA: ${{ needs.build.outputs.sbom_sha }}
           EXPECTED_COMMIT: ${{ needs.build.outputs.commit }}
@@ -147,6 +148,7 @@ jobs:
           subject-path: ${{ runner.temp }}/constitution-governance-release/constitution-governance-v0.1.1.zip
       - name: Publish release
         env:
+          DIST_DIR: ${{ runner.temp }}/constitution-governance-release
           GH_TOKEN: ${{ github.token }}
           EXPECTED_ARCHIVE_SHA: ${{ needs.build.outputs.archive_sha }}
           EXPECTED_SBOM_SHA: ${{ needs.build.outputs.sbom_sha }}
