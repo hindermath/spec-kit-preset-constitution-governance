@@ -1001,7 +1001,7 @@ def _pin_windows_directory(path):
     close = kernel.CloseHandle
     close.argtypes = [wintypes.HANDLE]
     close.restype = wintypes.BOOL
-    handle = create(str(path), 0x80, 0x01 | 0x02, None, 3,
+    handle = create(str(path), 0x80000000, 0x01 | 0x02, None, 3,
                     0x02000000 | 0x00200000, None)
     if not handle or handle == ctypes.c_void_p(-1).value:
         fail(f"cannot pin Windows directory: {path}", "NeedsClarification")
@@ -1029,7 +1029,8 @@ def _pin_windows_validation_roots(repo, context_path, level0_root, workspace_roo
     context = safe_file(context_path, MAX_CONTEXT)
     if context is not None:
         try:
-            parent = json.loads(context).get("parent")
+            parsed = json.loads(context)
+            parent = parsed.get("parent") if isinstance(parsed, dict) else None
             if isinstance(parent, dict) and isinstance(parent.get("path"), str):
                 parent_path = Path(parent["path"])
                 if parent_path.is_absolute() and parent_path.parent.is_dir():
