@@ -44,7 +44,64 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def _posix_open_path(path, directory=False):
+    """Walk every component through descriptors; never follow an ancestor link."""
+    if not hasattr(os, "O_NOFOLLOW") or not hasattr(os, "O_DIRECTORY"):
+        fail("descriptor-relative no-follow access is unavailable", "NeedsClarification")
+    selected = Path(path)
+    if ".." in selected.parts:
+        fail("parent segment in selected path")
+    absolute = selected if selected.is_absolute() else Path.cwd() / selected
+    components = absolute.parts[1:]
+    if not components:
+        fail("selected path has no file or directory component")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    current = os.open("/", flags)
+    try:
+        for component in components[:-1]:
+            following = os.open(component, flags, dir_fd=current)
+            os.close(current)
+            current = following
+        final_flags = flags if directory else os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        return os.open(components[-1], final_flags, dir_fd=current)
+    finally:
+        os.close(current)
+
+
 def safe_file(path, limit=MAX_FILE):
+    path = Path(path)
+    if ".." in path.parts:
+        fail(f"file path has a parent segment: {path}")
+    if not path.is_absolute():
+        path = Path.cwd() / path
+    if os.name != "nt":
+        try:
+            fd = _posix_open_path(path)
+        except FileNotFoundError:
+            return None
+        except OSError:
+            fail(f"unsafe file or symlink: {path}")
+        with os.fdopen(fd, "rb") as stream:
+            opened = os.fstat(stream.fileno())
+            if not stat.S_ISREG(opened.st_mode):
+                fail(f"not a regular file: {path}")
+            if opened.st_size > limit:
+                fail(f"file size exceeds limit: {path}")
+            data = stream.read(limit + 1)
+            if len(data) > limit:
+                fail(f"file size exceeds limit: {path}")
+            return data
+    # A pinned parent prevents a lower-trust rename while Windows opens the
+    # final file. The ACL check rejects directories another principal may edit.
+    parent_handle = _pin_windows_directory(path.parent)
+    try:
+        safe_directory(path.parent)
+        return _safe_windows_file(path, limit)
+    finally:
+        _close_windows_handle(parent_handle)
+
+
+def _safe_windows_file(path, limit):
     if has_link_component(path):
         fail(f"file path traverses a symlink or parent segment: {path}")
     try:
@@ -73,6 +130,17 @@ def safe_file(path, limit=MAX_FILE):
 
 
 def safe_directory(path):
+    if os.name != "nt":
+        try:
+            fd = _posix_open_path(path, directory=True)
+        except OSError:
+            fail(f"unsafe directory: {path}")
+        try:
+            if os.fstat(fd).st_mode & 0o022:
+                fail(f"directory allows group or other writes: {path}", "NeedsClarification")
+        finally:
+            os.close(fd)
+        return
     if has_link_component(path) or not path.is_dir():
         fail(f"unsafe directory: {path}")
     if os.name == "nt":
@@ -155,6 +223,15 @@ def git_executable():
 
 
 def git_value(repo, *args):
+    allowed = {
+        ("rev-parse", "--show-toplevel"),
+        ("rev-parse", "--is-inside-work-tree"),
+        ("rev-parse", "HEAD"),
+        ("remote", "get-url", "origin"),
+        ("remote", "get-url", "upstream"),
+    }
+    if args not in allowed or not Path(repo).is_absolute() or has_link_component(Path(repo)):
+        fail("unapproved Git provenance command", "NeedsClarification")
     try:
         return subprocess.run([git_executable(), "-C", str(repo), *args], text=True,
                               capture_output=True, check=True).stdout.strip()
@@ -163,13 +240,19 @@ def git_value(repo, *args):
 
 
 def committed_bytes(repo, relative, commit="HEAD", limit=MAX_FILE):
+    if (commit != "HEAD" and not COMMIT.fullmatch(commit)) or relative not in (
+            "constitution.md", "scripts/config/agentic-workspace-fleet.json"):
+        fail("unapproved committed source reference", "NeedsClarification")
+    if not Path(repo).is_absolute() or has_link_component(Path(repo)):
+        fail("unapproved committed source repository", "NeedsClarification")
     reference = f"{commit}:{relative}"
     try:
         size = int(subprocess.run([git_executable(), "-C", str(repo), "cat-file", "-s", reference],
                                   text=True, capture_output=True, check=True).stdout.strip())
         if size > limit:
             fail("committed source size exceeds limit")
-        data = subprocess.run([git_executable(), "-C", str(repo), "show", reference],
+        data = subprocess.run([git_executable(), "-C", str(repo), "show", "--no-textconv",
+                               "--no-ext-diff", reference],
                               capture_output=True, check=True).stdout
         if len(data) > limit:
             fail("committed source size exceeds limit")
