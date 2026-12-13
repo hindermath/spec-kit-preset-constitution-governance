@@ -189,6 +189,19 @@ class ConstitutionTests(unittest.TestCase):
         self.assertFalse((self.repo / "constitution.md").exists())
         self.assertFalse((moved / "constitution.md").exists())
 
+    @unittest.skipIf(os.name == "nt", "POSIX repository identity fixture")
+    def test_apply_rejects_another_repository_inode(self):
+        spec = importlib.util.spec_from_file_location("constitution_governance", ENGINE)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        approved_identity = module._repository_identity(self.repo)
+        other = Path(self.temp.name) / "other"
+        (other / ".specify/memory").mkdir(parents=True)
+        with self.assertRaises(module.Rejected):
+            module.apply_pair(other, b"complete\n", (None, None),
+                              expected_identity=approved_identity)
+        self.assertFalse((other / "constitution.md").exists())
+
     def test_charter_blocks_create(self):
         (self.repo / ".specify/charter").mkdir()
         (self.repo / ".specify/charter/config.yml").write_text("registry: .charter\n")
@@ -272,10 +285,18 @@ class ConstitutionTests(unittest.TestCase):
             '      name: "constitution-template"\n      file: "templates/addendum.md"\n')
         (preset / "templates/addendum.md").write_text("## Rules\n\n" + rule + "\n")
         for wrapper in ("~~~\n" + rule + "\n~~~\n", "    " + rule + "\n", "> " + rule + "\n",
-                        "> A quote\n" + rule + "\n", "<script\n" + rule + "\n</script>\n"):
+                        "> A quote\n" + rule + "\n", "<script\n" + rule + "\n</script>\n",
+                        "`\n" + rule + "\n`\n"):
             self.candidate.write_text(original + "\n" + wrapper)
             _, result = self.run_engine("create", "--candidate", str(self.candidate))
             self.assertEqual(result["result"], "NeedsClarification", result)
+
+    def test_indented_list_continuation_must_is_not_silently_dropped(self):
+        spec = importlib.util.spec_from_file_location("constitution_governance", ENGINE)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with self.assertRaises(module.Rejected):
+            module.normative_must_rules(b"1. Requirement\n    The project MUST preserve it.\n")
 
     def test_external_level_two_requires_facts_and_parent(self):
         parent, commit = self.make_parent(level=2)
@@ -491,6 +512,12 @@ class ConstitutionTests(unittest.TestCase):
             '    - {file: "templates/addendum.md", name: "constitution-template", type: "template"}\n')
         _, result = self.run_engine("create", "--candidate", str(self.candidate))
         self.assertEqual(result["result"], "NeedsClarification", result)
+        (preset / "preset.yml").write_text(
+            'provides:\n    templates:\n        - type: "template"\n'
+            '          name: "constitution-template"\n          file: "templates/addendum.md"\n')
+        _, result = self.run_engine("create", "--candidate", str(self.candidate))
+        self.assertEqual(result["result"], "NeedsClarification", result)
+        self.assertIn("unsupported provides indentation", result["issues"][0])
 
     def test_addendum_path_cannot_escape_its_installed_preset(self):
         preset = self.repo / ".specify/presets/example"
@@ -569,6 +596,9 @@ class ConstitutionTests(unittest.TestCase):
         self.assertIn("python -I -", publish)
         self.assertIn('cd "$RUNNER_TEMP"', publish)
         self.assertNotIn("dist/*", publish)
+        self.assertIn("tags: ['v0.1.1']", workflow)
+        self.assertIn("assert sbom ==", publish)
+        self.assertIn('read_bytes() == checksums', publish)
         self.assertIn('test "$actual_files" = "$expected_files"', publish)
         self.assertIn("remote_ref=", publish)
         self.assertIn("EXPECTED_TAG_OBJECT", publish)

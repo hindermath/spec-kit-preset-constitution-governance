@@ -3,6 +3,7 @@
 import datetime as dt
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -21,6 +22,8 @@ def main():
         raise SystemExit("usage: build_release_evidence.py")
     commit = git("rev-parse", "HEAD").decode().strip()
     tag = git("describe", "--tags", "--exact-match").decode().strip()
+    if os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("GITHUB_REF") != f"refs/tags/v{VERSION}":
+        raise SystemExit("release trigger must be the exact v0.1.1 tag")
     if tag != f"v{VERSION}" or git("rev-parse", f"{tag}^{{commit}}").decode().strip() != commit:
         raise SystemExit("HEAD must be the immutable v0.1.1 tag")
     created = dt.datetime.fromtimestamp(int(git("show", "-s", "--format=%ct", "HEAD")),

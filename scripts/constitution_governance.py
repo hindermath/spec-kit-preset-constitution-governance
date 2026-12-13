@@ -121,15 +121,26 @@ def active_markdown_lines(data):
         text = data.decode("utf-8")
     except UnicodeError:
         fail("constitution source is not UTF-8", "NeedsClarification")
+    if "\ue000" in text or "\ue001" in text:
+        fail("unsupported Markdown control character", "NeedsClarification")
     active = []
     comment = False
     fence = None
-    for source in text.splitlines():
+    code_ticks = None
+    code_content = ""
+    code_start_line = None
+    pending = []
+    for line_number, source in enumerate(text.splitlines(), 1):
         line = source
         if fence is not None:
             if re.match(r"^ {0,3}" + re.escape(fence[0]) + "{" + str(fence[1]) + r",}\s*$", line):
                 fence = None
             continue
+        if code_ticks is None:
+            # Keep comment-looking literals inside same-line code spans intact.
+            line = re.sub(r"(`+).*?\1", lambda match: match.group(0).replace("<", "\ue000").replace(">", "\ue001"), line)
+        elif "<!--" in line or "-->" in line:
+            fail("comment marker inside multiline code span needs review", "NeedsClarification")
         if comment:
             end = line.find("-->")
             if end < 0:
@@ -144,24 +155,67 @@ def active_markdown_lines(data):
                 comment = True
                 break
             line = line[:start] + line[end + 3:]
-        opening = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
-        if opening:
-            fence = (opening.group(1)[0], len(opening.group(1)))
-            continue
-        # A quote can have unprefixed lazy continuation lines. Reject the
-        # construct rather than treating those continuations as normative.
-        if re.match(r"^ {0,3}>", line):
-            fail("blockquote is unsupported in normative constitution source", "NeedsClarification")
-        if re.match(r"^( {4}|\t)", line):
+        line = line.replace("\ue000", "<").replace("\ue001", ">")
+        if code_ticks is None:
+            opening = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+            if opening:
+                fence = (opening.group(1)[0], len(opening.group(1)))
+                continue
+            # A quote can have unprefixed lazy continuation lines.
+            if re.match(r"^ {0,3}>", line):
+                fail("blockquote is unsupported in normative constitution source", "NeedsClarification")
+            if re.match(r"^( {4}|\t)", line):
+                # This may be active list continuation text, not code.
+                if re.search(r"\bMUST\b", line):
+                    fail("indented MUST rule needs explicit Markdown review", "NeedsClarification")
+                continue
+        normal = []
+        index = 0
+        while index < len(line):
+            if line[index] == "`":
+                end = index + 1
+                while end < len(line) and line[end] == "`":
+                    end += 1
+                width = end - index
+                if code_ticks is None:
+                    if normal:
+                        pending.append(("".join(normal), False))
+                        normal = []
+                    code_ticks = width
+                    code_content = ""
+                    code_start_line = line_number
+                elif code_ticks == width:
+                    rendered_code = " ".join(code_content.split())
+                    if re.search(r"\bMUST\b", rendered_code):
+                        fail("MUST inside code span needs explicit review", "NeedsClarification")
+                    pending.append((rendered_code, True))
+                    code_ticks = None
+                else:
+                    code_content += line[index:end]
+                index = end
+            else:
+                if code_ticks is None:
+                    normal.append(line[index])
+                else:
+                    code_content += line[index]
+                index += 1
+        if normal:
+            pending.append(("".join(normal), False))
+        if code_ticks is not None:
+            code_content += " "
             continue
         # Type-1 raw HTML may start with a bare '<script' before its '>'.
         # No raw HTML is part of the supported normative grammar.
-        if re.match(r"^ {0,3}<[!/?A-Za-z]", line) or re.search(r"(?<![A-Za-z0-9_])<[/!]?[A-Za-z][^>]*>", line):
+        plain = "".join(part for part, is_code in pending if not is_code)
+        if re.match(r"^ {0,3}<[!/?A-Za-z]", plain) or re.search(r"(?<![A-Za-z0-9_])<[/!]?[A-Za-z][^>]*>", plain):
             fail("raw HTML is unsupported in normative constitution source", "NeedsClarification")
-        line = re.sub(r"(`+).*?\1", "", line)
+        line = "".join(part for part, _ in pending)
         line = re.sub(r"~~.*?~~", "", line)
         if line.strip():
             active.append(line.strip())
+        pending = []
+    if code_ticks is not None:
+        fail(f"unclosed code span opened at line {code_start_line}", "NeedsClarification")
     if comment or fence is not None:
         fail("unclosed inactive Markdown construct", "NeedsClarification")
     return active
@@ -360,6 +414,7 @@ def marker(ctx):
 
 def approval_digest(repo, operation, ctx, candidate, root, memory):
     binding = {"schemaVersion": "1.0", "repository": os.path.realpath(repo),
+               "repositoryIdentity": ctx.get("_repoIdentity"),
                "operation": operation, "contextSha256": ctx["_contextSha256"],
                "candidateSha256": digest(candidate), "markerSha256": digest(marker(ctx)),
                "rootSha256": digest(root) if root is not None else None,
@@ -462,6 +517,7 @@ def manifest_templates(data):
     section = lines[start:end]
     templates_start = None
     templates_end = None
+    current_entry = None
     for i, line in enumerate(section):
         if not line.strip() or line.lstrip().startswith("#"):
             continue
@@ -469,13 +525,14 @@ def manifest_templates(data):
             match = re.fullmatch(r"  ([a-z][a-z0-9_-]*):(?:\s*(.*))?", line)
             if not match:
                 fail("unsupported provides entry", "NeedsClarification")
+            current_entry = match.group(1)
             if match.group(1) == "templates":
                 if templates_start is not None or match.group(2):
                     fail("duplicate or unsupported templates list", "NeedsClarification")
                 templates_start = i + 1
             elif templates_start is not None and templates_end is None:
                 templates_end = i
-        elif templates_start is None and not line.startswith("    "):
+        elif templates_start is None and (current_entry is None or not line.startswith("    ")):
             fail("unsupported provides indentation", "NeedsClarification")
     if templates_start is None:
         return []
@@ -571,6 +628,35 @@ def _bound_directory(path, parent_fd=None):
     return fd
 
 
+def _bound_repository(repo):
+    """Walk every absolute path component without following a raced symlink."""
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open("/", flags)
+    try:
+        for component in repo.parts[1:]:
+            next_fd = os.open(component, flags, dir_fd=fd)
+            os.close(fd)
+            fd = next_fd
+        opened = os.fstat(fd)
+        if not stat.S_ISDIR(opened.st_mode) or opened.st_mode & 0o022 or opened.st_uid != os.geteuid():
+            fail("apply requires a private repository owned by the current user", "NeedsClarification")
+        return fd
+    except Exception:
+        os.close(fd)
+        raise
+
+
+def _repository_identity(repo):
+    if os.name == "nt":
+        return None
+    fd = _bound_repository(repo)
+    try:
+        opened = os.fstat(fd)
+        return [opened.st_dev, opened.st_ino]
+    finally:
+        os.close(fd)
+
+
 def _bound_file(parent_fd, name):
     try:
         fd = os.open(name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0), dir_fd=parent_fd)
@@ -595,7 +681,7 @@ def _bound_write(parent_fd, name, data):
         os.fsync(stream.fileno())
 
 
-def _apply_pair_posix(repo, data, current, preflight=None):
+def _apply_pair_posix(repo, data, current, preflight=None, expected_identity=None):
     if not all(fn in os.supports_dir_fd for fn in (os.open, os.mkdir, os.unlink, os.rmdir, os.rename)):
         fail("descriptor-relative apply is unavailable", "NeedsClarification")
     for folder in (repo, repo / ".specify", repo / ".specify/memory"):
@@ -608,8 +694,11 @@ def _apply_pair_posix(repo, data, current, preflight=None):
     replaced = []
     lock_name = ".constitution-governance.lock"
     try:
-        repo_fd = _bound_directory(repo)
+        repo_fd = _bound_repository(repo)
         opened.append(repo_fd)
+        opened_repo = os.fstat(repo_fd)
+        if expected_identity is not None and [opened_repo.st_dev, opened_repo.st_ino] != expected_identity:
+            fail("approved repository identity changed before apply", "NeedsClarification")
         specify_fd = _bound_directory(".specify", repo_fd)
         opened.append(specify_fd)
         memory_fd = _bound_directory("memory", specify_fd)
@@ -888,10 +977,10 @@ def _apply_pair_windows_pinned(repo, data, current, preflight, pinned):
             lock.rmdir()
 
 
-def apply_pair(repo, data, current, preflight=None):
+def apply_pair(repo, data, current, preflight=None, expected_identity=None):
     if os.name == "nt":
         return _apply_pair_windows(repo, data, current, preflight)
-    return _apply_pair_posix(repo, data, current, preflight)
+    return _apply_pair_posix(repo, data, current, preflight, expected_identity)
 
 
 def main():
@@ -916,6 +1005,7 @@ def main():
             fail("absolute, non-symlink repository path required")
         repo = args.repo
         ctx = context_from(args.context, repo, args.level0_root, args.workspace_root)
+        ctx["_repoIdentity"] = _repository_identity(repo)
         result.update(level=ctx["level"], repositoryMode=ctx["repositoryMode"], parent=ctx.get("parent"),
                       registration=ctx.get("verifiedRegistration"), contextSha256=ctx["_contextSha256"])
         root, memory = pair(repo)
@@ -964,6 +1054,7 @@ def main():
                 payload = candidate.rstrip(b"\n") + b"\n\n" + marker(ctx)
                 def preflight():
                     observed = context_from(args.context, repo, args.level0_root, args.workspace_root)
+                    observed["_repoIdentity"] = _repository_identity(repo)
                     if observed != {key: value for key, value in ctx.items() if key != "addenda"}:
                         fail("context or registration changed during apply")
                     if installed_addenda(repo) != ctx["addenda"]:
@@ -971,7 +1062,7 @@ def main():
                     observed["addenda"] = ctx["addenda"]
                     if approval_digest(repo, args.operation, observed, candidate, root, memory) != args.approved_preview_sha256:
                         fail("approved target or state changed during apply")
-                apply_pair(repo, payload, (root, memory), preflight)
+                apply_pair(repo, payload, (root, memory), preflight, ctx["_repoIdentity"])
                 result["changedPaths"] = result["plannedPaths"]
                 result["rootSha256"] = result["memorySha256"] = digest(payload)
         elif args.apply or args.candidate:

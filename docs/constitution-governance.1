@@ -30,7 +30,8 @@ The preview approval SHA-256 binds the repository, operation, current pair,
 context, complete verified registration state and installed addenda. Parent
 rules are checked against authenticated bytes; comments and code blocks do not
 satisfy normative MUST rules. Blockquotes and raw HTML in normative sources
-require clarification. Windows apply rejects directories with lower-trust
+require clarification, as do ambiguous indented MUST lines or MUST inside
+inline code spans. Windows apply rejects directories with lower-trust
 write ACLs and verifies rollback from in-memory originals.
 .SH EXIT STATUS
 0 means Pass; 1 means Blocked or NeedsClarification. JSON schemaVersion 1.0

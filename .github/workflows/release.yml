@@ -1,7 +1,7 @@
 name: Release preset
 on:
   push:
-    tags: ['v*']
+    tags: ['v0.1.1']
 permissions:
   contents: read
 jobs:
@@ -22,6 +22,8 @@ jobs:
           python-version: '3.12'
       - name: Validate source
         run: |
+          test "$GITHUB_REF" = refs/tags/v0.1.1
+          test "$GITHUB_SHA" = "$(git rev-parse HEAD)"
           git fetch origin main
           git merge-base --is-ancestor HEAD origin/main
           python -m unittest discover -s tests -v
@@ -74,34 +76,64 @@ jobs:
           EXPECTED_SBOM_SHA: ${{ needs.build.outputs.sbom_sha }}
           EXPECTED_COMMIT: ${{ needs.build.outputs.commit }}
         run: |
+          test "$GITHUB_REF" = refs/tags/v0.1.1
+          test "$GITHUB_SHA" = "$EXPECTED_COMMIT"
           expected_files="$(printf '%s\n' SHA256SUMS constitution-governance-v0.1.1.spdx.json constitution-governance-v0.1.1.zip | LC_ALL=C sort)"
           actual_files="$(find dist -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort)"
           test "$actual_files" = "$expected_files"
           test "$(find dist -mindepth 1 ! -type f | wc -l)" -eq 0
-          cd dist
-          sha256sum -c SHA256SUMS
-          test "$(sha256sum constitution-governance-v0.1.1.zip | cut -d ' ' -f1)" = "$EXPECTED_ARCHIVE_SHA"
-          test "$(sha256sum constitution-governance-v0.1.1.spdx.json | cut -d ' ' -f1)" = "$EXPECTED_SBOM_SHA"
-          cd ..
+          test "$(sha256sum dist/constitution-governance-v0.1.1.zip | cut -d ' ' -f1)" = "$EXPECTED_ARCHIVE_SHA"
+          test "$(sha256sum dist/constitution-governance-v0.1.1.spdx.json | cut -d ' ' -f1)" = "$EXPECTED_SBOM_SHA"
           test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
           git merge-base --is-ancestor HEAD origin/main
           git archive --format=zip --prefix=constitution-governance-v0.1.1/ HEAD > "$RUNNER_TEMP/constitution-governance-v0.1.1.zip"
           cmp "$RUNNER_TEMP/constitution-governance-v0.1.1.zip" dist/constitution-governance-v0.1.1.zip
+          export COMMIT_EPOCH="$(git show -s --format=%ct HEAD)"
           cd "$RUNNER_TEMP"
           python -I - <<'PY'
-          import hashlib, json, os, zipfile
+          import datetime as dt, hashlib, json, os, subprocess, zipfile
           from pathlib import Path
           prefix = "constitution-governance-v0.1.1/"
           artifacts = Path(os.environ["GITHUB_WORKSPACE"]) / "dist"
-          sbom = json.loads((artifacts / "constitution-governance-v0.1.1.spdx.json").read_text())
-          records = {entry["fileName"].removeprefix("./"): entry["checksums"][0]["checksumValue"]
-                     for entry in sbom["files"]}
-          with zipfile.ZipFile(artifacts / "constitution-governance-v0.1.1.zip") as archive:
-              names = {name[len(prefix):] for name in archive.namelist()
-                       if name.startswith(prefix) and not name.endswith("/")}
-              assert set(records) == names
-              for name, expected in records.items():
-                  assert hashlib.sha256(archive.read(prefix + name)).hexdigest() == expected
+          repo = Path(os.environ["GITHUB_WORKSPACE"])
+          commit = os.environ["EXPECTED_COMMIT"]
+          paths = [part.decode() for part in subprocess.run(
+              ["git", "-C", str(repo), "ls-files", "-z"], capture_output=True,
+              check=True).stdout.split(b"\0") if part]
+          archive_path = artifacts / "constitution-governance-v0.1.1.zip"
+          sbom_path = artifacts / "constitution-governance-v0.1.1.spdx.json"
+          files = []
+          relationships = [{"spdxElementId": "SPDXRef-DOCUMENT", "relatedSpdxElement": "SPDXRef-Package",
+                            "relationshipType": "DESCRIBES"}]
+          with zipfile.ZipFile(archive_path) as archive:
+              names = [name for name in archive.namelist() if not name.endswith("/")]
+              assert len(names) == len(set(names))
+              assert set(names) == {prefix + path for path in paths}
+              for index, name in enumerate(paths):
+                  file_id = f"SPDXRef-File-{index + 1}"
+                  content = archive.read(prefix + name)
+                  files.append({"fileName": f"./{name}", "SPDXID": file_id,
+                                "checksums": [{"algorithm": "SHA256", "checksumValue": hashlib.sha256(content).hexdigest()}],
+                                "licenseConcluded": "NOASSERTION", "copyrightText": "NOASSERTION"})
+                  relationships.append({"spdxElementId": "SPDXRef-Package", "relatedSpdxElement": file_id,
+                                        "relationshipType": "CONTAINS"})
+          created = dt.datetime.fromtimestamp(int(os.environ["COMMIT_EPOCH"]), dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+          expected = {"spdxVersion": "SPDX-2.3", "dataLicense": "CC0-1.0", "SPDXID": "SPDXRef-DOCUMENT",
+                      "name": "constitution-governance-v0.1.1",
+                      "documentNamespace": f"https://github.com/hindermath/spec-kit-preset-constitution-governance/releases/tag/v0.1.1#commit-{commit}",
+                      "creationInfo": {"created": created, "creators": ["Tool: build_release_evidence.py-v1"]},
+                      "packages": [{"name": "constitution-governance", "SPDXID": "SPDXRef-Package",
+                                    "versionInfo": "0.1.1", "downloadLocation": "NOASSERTION",
+                                    "filesAnalyzed": True, "licenseConcluded": "MIT", "licenseDeclared": "MIT",
+                                    "copyrightText": "NOASSERTION"}],
+                      "files": files, "relationships": relationships}
+          sbom = sbom_path.read_bytes()
+          assert sbom == (json.dumps(expected, indent=2, sort_keys=True) + "\n").encode("utf-8")
+          archive_sha = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+          sbom_sha = hashlib.sha256(sbom).hexdigest()
+          checksums = (f"{archive_sha}  constitution-governance-v0.1.1.zip\n"
+                       f"{sbom_sha}  constitution-governance-v0.1.1.spdx.json\n").encode("ascii")
+          assert (artifacts / "SHA256SUMS").read_bytes() == checksums
           PY
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
@@ -114,6 +146,8 @@ jobs:
           EXPECTED_TAG_OBJECT: ${{ needs.build.outputs.tag_object }}
           EXPECTED_COMMIT: ${{ needs.build.outputs.commit }}
         run: |
+          test "$GITHUB_REF" = refs/tags/v0.1.1
+          test "$GITHUB_SHA" = "$EXPECTED_COMMIT"
           expected_files="$(printf '%s\n' SHA256SUMS constitution-governance-v0.1.1.spdx.json constitution-governance-v0.1.1.zip | LC_ALL=C sort)"
           actual_files="$(find dist -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort)"
           test "$actual_files" = "$expected_files"

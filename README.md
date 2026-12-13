@@ -90,6 +90,10 @@ der Validator meldet `NeedsClarification`. Die Vorschau bindet die komplette
 gepruefte Registry samt Commit, Parent-Zeile und validierten Remotes. Unter
 Windows sperren unsichere Verzeichnis-ACLs den Schreibvorgang; Rollback nutzt
 Originalbytes aus dem Prozess und verifiziert beide wiederhergestellten Dateien.
+Mehrzeilige Inline-Code-Spans werden als sichtbarer Text zusammengesetzt;
+`MUST` innerhalb eines Code-Spans und eingerueckte `MUST`-Zeilen mit
+mehrdeutigem Listen-/Code-Kontext verlangen Klaerung. Nicht unterstuetzte
+Manifest-Einrueckung wird abgewiesen, statt Addenda still zu uebergehen.
 Manifest-Addenda werden nur aus der dokumentierten YAML-Teilmenge gelesen;
 unbekannte Syntax fuehrt zu `NeedsClarification`. Eingabedateien, Git-Quellen
 und die gesamte Addenda-Menge besitzen Groessenlimits. Der Provenienzmarker
@@ -109,4 +113,6 @@ active Charter configuration blocks writes. Blockquotes and raw HTML are
 unsupported in normative constitutions. A hard crash requires manual
 inspection. The persisted marker binds the complete context and verified
 registration state. Windows apply rejects lower-trust writable directories
-and verifies rollback from in-memory originals. Installation grants no delivery authority.*
+and verifies rollback from in-memory originals. Ambiguous indented MUST rules
+and MUST inside code spans need clarification; unsupported manifest indentation
+is rejected. Installation grants no delivery authority.*
