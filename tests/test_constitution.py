@@ -17,6 +17,12 @@ class ConstitutionTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(dir="/private/tmp" if sys.platform == "darwin" else None)
         self.addCleanup(self.temp.cleanup)
+        if os.name == "nt":
+            operator = subprocess.check_output(["whoami"], text=True).strip()
+            subprocess.run(["icacls", self.temp.name, "/inheritance:r", "/grant:r",
+                            f"{operator}:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F",
+                            "*S-1-5-32-544:(OI)(CI)F"],
+                           check=True, capture_output=True, text=True)
         self.repo = Path(self.temp.name) / "repo"
         self.repo.mkdir()
         (self.repo / ".specify" / "memory").mkdir(parents=True)
