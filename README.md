@@ -1,18 +1,30 @@
 # Constitution Governance / Verfassungs-Governance
 
-Spec Kit Preset v0.1.2 fuer die Erstellung und Pflege von Verfassungen in
+Spec Kit Preset v0.1.3 fuer die Erstellung und Pflege von Verfassungen in
 Level-0-, Level-1- und Level-2-Repositories. Es funktioniert auch nach der
 Registrierung eines extern erstellten Git-Repositories oder Forks. Der
 vorhandene Spec-Kit-Befehl `speckit.constitution` ist keine Voraussetzung.
 
-*Spec Kit preset v0.1.2 for creating and maintaining Level 0, 1 and 2
+*Spec Kit preset v0.1.3 for creating and maintaining Level 0, 1 and 2
 constitutions, including registered external Git repositories and forks. It
 does not require the core `speckit.constitution` command.*
+
+## Routing ab v0.1.3 / Routing from v0.1.3
+
+Der Katalog benennt das Preset, verlangt `fail-closed` und verwendet
+`frontier-reasoning` als Standardrolle. Der Status bleibt skriptbasiert.
+Damit kann Autonomous Run Governance den gesamten Katalog vor dem Start
+prüfen. Die vier Befehle behalten ihre bisherigen Rollen.
+
+The catalog now declares its preset ID, fail-closed policy and default
+frontier reasoning role. Autonomous Run Governance can validate the full
+catalog before execution. The four command roles are unchanged, including
+the script-only status command.
 
 ## Installation / Installation
 
 ```bash
-specify preset add --from https://github.com/hindermath/spec-kit-preset-constitution-governance/archive/refs/tags/v0.1.2.zip --priority 5
+specify preset add --from https://github.com/hindermath/spec-kit-preset-constitution-governance/archive/refs/tags/v0.1.3.zip --priority 5
 specify preset list
 specify preset info constitution-governance
 specify preset resolve constitution-governance-draft
@@ -132,3 +144,19 @@ references, tab indentation and strikethrough require
 clarification. The SBOM builder runs on POSIX only. Ambiguous indented MUST rules
 and MUST inside code spans need clarification; unsupported manifest indentation
 is rejected. Installation grants no delivery authority.*
+
+### Katalogprüfung / Catalog regression
+
+Nur mit einer vertrauenswürdigen Installation des 15er-Profils ausführen.
+Der Test startet den installierten PowerShell-Runner im Statusmodus,
+prüft alle vier Befehle und entfernt jedes Pflichtfeld einzeln in Testkopien.
+Ohne Pfadangabe läuft nur der lokale Vertragstest.
+
+Use only a trusted installation of the fifteen-preset profile. The test
+runs the installed PowerShell consumer in status mode, checks all four
+commands and removes one required field per disposable copy. Without the
+path only the local contract test runs.
+
+```bash
+CONSTITUTION_PROFILE_ROOT=/path/to/project/.specify/presets python3 -m unittest discover -s tests -p test_routing.py
+```
