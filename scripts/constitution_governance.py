@@ -93,6 +93,8 @@ def safe_file(path, limit=MAX_FILE):
             return data
     # A pinned parent prevents a lower-trust rename while Windows opens the
     # final file. The ACL check rejects directories another principal may edit.
+    if has_link_component(path):
+        fail(f"file path traverses a symlink or parent segment: {path}")
     parent_handle = _pin_windows_directory(path.parent)
     try:
         safe_directory(path.parent)
