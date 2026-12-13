@@ -4,6 +4,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+import stat
 from pathlib import Path
 import subprocess
 import sys
@@ -50,9 +51,17 @@ def main():
                               "copyrightText": "NOASSERTION"}],
                 "files": files, "relationships": relationships}
     destination = ROOT / "dist/constitution-governance-v0.1.1.spdx.json"
-    if destination.parent.is_symlink() or destination.is_symlink():
-        raise SystemExit("unsafe release destination")
+    for component in (destination, *destination.parents):
+        if not component.exists() and not component.is_symlink():
+            continue
+        attributes = getattr(component.lstat(), "st_file_attributes", 0)
+        if (component.is_symlink() or
+                (hasattr(component, "is_junction") and component.is_junction()) or
+                attributes & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)):
+            raise SystemExit("unsafe release destination")
     destination.parent.mkdir(parents=True, exist_ok=True)
+    if not destination.parent.is_dir() or destination.exists():
+        raise SystemExit("release destination is not an empty regular directory")
     destination.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(f"SPDX files: {len(files)} at {commit}")
 

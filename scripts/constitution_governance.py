@@ -4,6 +4,7 @@ import argparse
 import base64
 import datetime as dt
 import hashlib
+import html
 import json
 import os
 from pathlib import Path
@@ -157,6 +158,8 @@ def active_markdown_lines(data):
             line = line[:start] + line[end + 3:]
         line = line.replace("\ue000", "<").replace("\ue001", ">")
         if code_ticks is None:
+            if re.match(r"^\s*(?:[-+*]|\d+[.)])\s+[`~]{3,}", line):
+                fail("nested Markdown fence needs explicit review", "NeedsClarification")
             opening = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
             if opening:
                 fence = (opening.group(1)[0], len(opening.group(1)))
@@ -211,6 +214,11 @@ def active_markdown_lines(data):
             fail("raw HTML is unsupported in normative constitution source", "NeedsClarification")
         line = "".join(part for part, _ in pending)
         line = re.sub(r"~~.*?~~", "", line)
+        # A visible keyword split by entities or emphasis must not disappear
+        # from the inherited rule set through source-level tokenization.
+        rendered = html.unescape(line).replace("*", "").replace("_", "")
+        if re.search(r"\bMUST\b", rendered) and not re.search(r"\bMUST\b", line):
+            fail("rendered MUST rule needs explicit Markdown review", "NeedsClarification")
         if line.strip():
             active.append(line.strip())
         pending = []
@@ -495,14 +503,18 @@ def manifest_templates(data):
     except UnicodeError:
         fail("installed preset manifest is not UTF-8", "NeedsClarification")
     provides = []
+    saw_root = False
     for index, line in enumerate(lines):
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         if line.startswith((" ", "\t")):
+            if not saw_root:
+                fail("indented preset manifest root is unsupported", "NeedsClarification")
             continue
         match = re.fullmatch(r"([a-z][a-z0-9_-]*):(?:\s*(.*))?", line)
         if not match:
             fail("unsupported top-level preset manifest syntax", "NeedsClarification")
+        saw_root = True
         if match.group(1) == "provides":
             if match.group(2):
                 fail("unsupported provides mapping", "NeedsClarification")
@@ -648,7 +660,11 @@ def _bound_repository(repo):
 
 def _repository_identity(repo):
     if os.name == "nt":
-        return None
+        handle = _pin_windows_directory(repo)
+        try:
+            return _windows_directory_identity(handle)
+        finally:
+            _close_windows_handle(handle)
     fd = _bound_repository(repo)
     try:
         opened = os.fstat(fd)
@@ -889,20 +905,45 @@ def _close_windows_handle(handle):
         fail("cannot release pinned Windows directory", "NeedsClarification")
 
 
-def _apply_pair_windows(repo, data, current, preflight=None):
+def _windows_directory_identity(handle):
+    """Use the volume and stable file index of a no-follow directory handle."""
+    import ctypes
+    from ctypes import wintypes
+
+    class ByHandleFileInformation(ctypes.Structure):
+        _fields_ = [("attributes", wintypes.DWORD), ("created", wintypes.FILETIME),
+                    ("accessed", wintypes.FILETIME), ("written", wintypes.FILETIME),
+                    ("volume", wintypes.DWORD), ("size_high", wintypes.DWORD),
+                    ("size_low", wintypes.DWORD), ("links", wintypes.DWORD),
+                    ("index_high", wintypes.DWORD), ("index_low", wintypes.DWORD)]
+
+    info = ByHandleFileInformation()
+    function = ctypes.WinDLL("kernel32", use_last_error=True).GetFileInformationByHandle
+    function.argtypes = [wintypes.HANDLE, ctypes.POINTER(ByHandleFileInformation)]
+    function.restype = wintypes.BOOL
+    if not function(handle, ctypes.byref(info)):
+        fail("cannot bind Windows repository identity", "NeedsClarification")
+    return [info.volume, info.index_high, info.index_low]
+
+
+def _apply_pair_windows(repo, data, current, preflight=None, expected_identity=None):
     pinned = []
     try:
         for folder in reversed((repo, *repo.parents)):
             pinned.append(_pin_windows_directory(folder))
         for folder in (repo / ".specify", repo / ".specify/memory"):
             pinned.append(_pin_windows_directory(folder))
-        _apply_pair_windows_pinned(repo, data, current, preflight, pinned)
+        if expected_identity != _windows_directory_identity(pinned[len(repo.parents)]):
+            fail("approved Windows repository identity changed", "NeedsClarification")
+        _apply_pair_windows_pinned(repo, data, current, preflight, pinned, expected_identity)
     finally:
         for handle in reversed(pinned):
             _close_windows_handle(handle)
 
 
-def _apply_pair_windows_pinned(repo, data, current, preflight, pinned):
+def _apply_pair_windows_pinned(repo, data, current, preflight, pinned, expected_identity):
+    if _repository_identity(repo) != expected_identity:
+        fail("Windows repository path changed after approval", "NeedsClarification")
     lock = repo / ".specify/.constitution-governance.lock"
     if lock.exists() or lock.is_symlink():
         fail("prior or concurrent operation requires inspection", "NeedsClarification")
@@ -922,6 +963,8 @@ def _apply_pair_windows_pinned(repo, data, current, preflight, pinned):
             fail("files changed after preview")
         if preflight:
             preflight()
+        if _repository_identity(repo) != expected_identity:
+            fail("Windows repository path changed during apply", "NeedsClarification")
         for i, relative in enumerate((ROOT, MIRROR)):
             parent = (repo / relative).parent
             safe_directory(parent)
@@ -937,6 +980,8 @@ def _apply_pair_windows_pinned(repo, data, current, preflight, pinned):
             target = repo / relative
             if preflight:
                 preflight()
+            if _repository_identity(repo) != expected_identity:
+                fail("Windows repository path changed during apply", "NeedsClarification")
             if safe_file(staged[i]) != data:
                 fail("staged constitution bytes changed during apply")
             if target.is_symlink() or safe_file(target) != current[i]:
@@ -979,7 +1024,7 @@ def _apply_pair_windows_pinned(repo, data, current, preflight, pinned):
 
 def apply_pair(repo, data, current, preflight=None, expected_identity=None):
     if os.name == "nt":
-        return _apply_pair_windows(repo, data, current, preflight)
+        return _apply_pair_windows(repo, data, current, preflight, expected_identity)
     return _apply_pair_posix(repo, data, current, preflight, expected_identity)
 
 

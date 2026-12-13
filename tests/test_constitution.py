@@ -298,6 +298,35 @@ class ConstitutionTests(unittest.TestCase):
         with self.assertRaises(module.Rejected):
             module.normative_must_rules(b"1. Requirement\n    The project MUST preserve it.\n")
 
+    def test_encoded_or_nested_inherited_rule_requires_clarification(self):
+        spec = importlib.util.spec_from_file_location("constitution_governance", ENGINE)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        for source in (b"M&#85;ST retain approvals\n", b"M**U**ST retain approvals\n",
+                       b"- ~~~\n  MUST retain approvals\n  ~~~\n",
+                       b"1. ```\n   MUST retain approvals\n   ```\n"):
+            with self.subTest(source=source), self.assertRaises(module.Rejected):
+                module.normative_must_rules(source)
+
+    def test_indented_manifest_root_cannot_hide_addendum(self):
+        spec = importlib.util.spec_from_file_location("constitution_governance", ENGINE)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        manifest = (b"  provides:\n    templates:\n      - type: template\n"
+                    b"        name: constitution-template\n        file: templates/addendum.md\n")
+        with self.assertRaises(module.Rejected):
+            module.manifest_templates(manifest)
+
+    @unittest.skipUnless(os.name == "nt", "Windows file identity fixture")
+    def test_windows_approval_binds_repository_object(self):
+        spec = importlib.util.spec_from_file_location("constitution_governance", ENGINE)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        original = module._repository_identity(self.repo)
+        replacement = Path(self.temp.name) / "replacement"
+        shutil.copytree(self.repo, replacement)
+        self.assertNotEqual(original, module._repository_identity(replacement))
+
     def test_external_level_two_requires_facts_and_parent(self):
         parent, commit = self.make_parent(level=2)
         data = json.loads(self.context.read_text())
@@ -600,6 +629,9 @@ class ConstitutionTests(unittest.TestCase):
         self.assertIn("assert sbom ==", publish)
         self.assertIn('read_bytes() == checksums', publish)
         self.assertIn('test "$actual_files" = "$expected_files"', publish)
+        self.assertIn('path: ${{ runner.temp }}/constitution-governance-release', publish)
+        self.assertIn('test ! -e "$DIST_DIR"', publish)
+        self.assertNotIn('path: dist', publish)
         self.assertIn("remote_ref=", publish)
         self.assertIn("EXPECTED_TAG_OBJECT", publish)
 

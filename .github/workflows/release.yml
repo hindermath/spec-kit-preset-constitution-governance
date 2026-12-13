@@ -56,6 +56,8 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     environment: release
+    env:
+      DIST_DIR: ${{ runner.temp }}/constitution-governance-release
     permissions:
       contents: write
       id-token: write
@@ -66,10 +68,15 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Prepare isolated artifact directory
+        run: |
+          test ! -e "$DIST_DIR"
+          mkdir -m 700 "$DIST_DIR"
+          test -d "$DIST_DIR" && test ! -L "$DIST_DIR"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: constitution-governance-v0.1.1
-          path: dist
+          path: ${{ runner.temp }}/constitution-governance-release
       - name: Verify transferred artifacts
         env:
           EXPECTED_ARCHIVE_SHA: ${{ needs.build.outputs.archive_sha }}
@@ -79,22 +86,22 @@ jobs:
           test "$GITHUB_REF" = refs/tags/v0.1.1
           test "$GITHUB_SHA" = "$EXPECTED_COMMIT"
           expected_files="$(printf '%s\n' SHA256SUMS constitution-governance-v0.1.1.spdx.json constitution-governance-v0.1.1.zip | LC_ALL=C sort)"
-          actual_files="$(find dist -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort)"
+          actual_files="$(find "$DIST_DIR" -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort)"
           test "$actual_files" = "$expected_files"
-          test "$(find dist -mindepth 1 ! -type f | wc -l)" -eq 0
-          test "$(sha256sum dist/constitution-governance-v0.1.1.zip | cut -d ' ' -f1)" = "$EXPECTED_ARCHIVE_SHA"
-          test "$(sha256sum dist/constitution-governance-v0.1.1.spdx.json | cut -d ' ' -f1)" = "$EXPECTED_SBOM_SHA"
+          test "$(find "$DIST_DIR" -mindepth 1 ! -type f | wc -l)" -eq 0
+          test "$(sha256sum "$DIST_DIR"/constitution-governance-v0.1.1.zip | cut -d ' ' -f1)" = "$EXPECTED_ARCHIVE_SHA"
+          test "$(sha256sum "$DIST_DIR"/constitution-governance-v0.1.1.spdx.json | cut -d ' ' -f1)" = "$EXPECTED_SBOM_SHA"
           test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
           git merge-base --is-ancestor HEAD origin/main
           git archive --format=zip --prefix=constitution-governance-v0.1.1/ HEAD > "$RUNNER_TEMP/constitution-governance-v0.1.1.zip"
-          cmp "$RUNNER_TEMP/constitution-governance-v0.1.1.zip" dist/constitution-governance-v0.1.1.zip
+          cmp "$RUNNER_TEMP/constitution-governance-v0.1.1.zip" "$DIST_DIR"/constitution-governance-v0.1.1.zip
           export COMMIT_EPOCH="$(git show -s --format=%ct HEAD)"
           cd "$RUNNER_TEMP"
           python -I - <<'PY'
           import datetime as dt, hashlib, json, os, subprocess, zipfile
           from pathlib import Path
           prefix = "constitution-governance-v0.1.1/"
-          artifacts = Path(os.environ["GITHUB_WORKSPACE"]) / "dist"
+          artifacts = Path(os.environ["DIST_DIR"])
           repo = Path(os.environ["GITHUB_WORKSPACE"])
           commit = os.environ["EXPECTED_COMMIT"]
           paths = [part.decode() for part in subprocess.run(
@@ -137,7 +144,7 @@ jobs:
           PY
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
-          subject-path: dist/constitution-governance-v0.1.1.zip
+          subject-path: ${{ runner.temp }}/constitution-governance-release/constitution-governance-v0.1.1.zip
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -149,12 +156,12 @@ jobs:
           test "$GITHUB_REF" = refs/tags/v0.1.1
           test "$GITHUB_SHA" = "$EXPECTED_COMMIT"
           expected_files="$(printf '%s\n' SHA256SUMS constitution-governance-v0.1.1.spdx.json constitution-governance-v0.1.1.zip | LC_ALL=C sort)"
-          actual_files="$(find dist -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort)"
+          actual_files="$(find "$DIST_DIR" -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort)"
           test "$actual_files" = "$expected_files"
-          test "$(find dist -mindepth 1 ! -type f | wc -l)" -eq 0
-          (cd dist && sha256sum -c SHA256SUMS)
-          test "$(sha256sum dist/constitution-governance-v0.1.1.zip | cut -d ' ' -f1)" = "$EXPECTED_ARCHIVE_SHA"
-          test "$(sha256sum dist/constitution-governance-v0.1.1.spdx.json | cut -d ' ' -f1)" = "$EXPECTED_SBOM_SHA"
+          test "$(find "$DIST_DIR" -mindepth 1 ! -type f | wc -l)" -eq 0
+          (cd "$DIST_DIR" && sha256sum -c SHA256SUMS)
+          test "$(sha256sum "$DIST_DIR"/constitution-governance-v0.1.1.zip | cut -d ' ' -f1)" = "$EXPECTED_ARCHIVE_SHA"
+          test "$(sha256sum "$DIST_DIR"/constitution-governance-v0.1.1.spdx.json | cut -d ' ' -f1)" = "$EXPECTED_SBOM_SHA"
           remote_ref="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME")"
           remote_type="$(jq -r '.object.type' <<< "$remote_ref")"
           remote_object="$(jq -r '.object.sha' <<< "$remote_ref")"
@@ -168,4 +175,4 @@ jobs:
             remote_commit="$remote_object"
           fi
           test "$remote_commit" = "$EXPECTED_COMMIT"
-          gh release create "$GITHUB_REF_NAME" dist/constitution-governance-v0.1.1.zip dist/constitution-governance-v0.1.1.spdx.json dist/SHA256SUMS --verify-tag --title "$GITHUB_REF_NAME" --notes "Constitution Governance preset v0.1.1 security corrections with source SBOM and build provenance."
+          gh release create "$GITHUB_REF_NAME" "$DIST_DIR"/constitution-governance-v0.1.1.zip "$DIST_DIR"/constitution-governance-v0.1.1.spdx.json "$DIST_DIR"/SHA256SUMS --verify-tag --title "$GITHUB_REF_NAME" --notes "Constitution Governance preset v0.1.1 security corrections with source SBOM and build provenance."
