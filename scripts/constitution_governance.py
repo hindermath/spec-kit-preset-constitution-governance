@@ -59,7 +59,9 @@ def safe_file(path, limit=MAX_FILE):
         fd = os.open(path, flags)
         with os.fdopen(fd, "rb") as stream:
             opened = os.fstat(stream.fileno())
-            if not stat.S_ISREG(opened.st_mode) or opened.st_ino != path.lstat().st_ino:
+            observed = path.lstat()
+            if (not stat.S_ISREG(opened.st_mode) or
+                    (opened.st_dev, opened.st_ino) != (observed.st_dev, observed.st_ino)):
                 fail(f"file replaced while reading: {path}")
             if opened.st_size > limit:
                 fail(f"file size exceeds limit: {path}")
@@ -78,6 +80,29 @@ def safe_directory(path):
         _windows_private_directory(path)
     elif path.stat().st_mode & 0o022:
         fail(f"directory allows group or other writes: {path}", "NeedsClarification")
+
+
+def trusted_root_identity(path):
+    """Bind a selected trust root and reject rename-capable lower-trust ancestors."""
+    if os.name == "nt":
+        safe_directory(path)
+        return _repository_identity(path)
+    flags = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open("/", flags)
+    try:
+        for component in ("", *path.parts[1:]):
+            if component:
+                next_fd = os.open(component, flags, dir_fd=fd)
+                os.close(fd)
+                fd = next_fd
+            opened = os.fstat(fd)
+            sticky_root = opened.st_uid == 0 and bool(opened.st_mode & stat.S_ISVTX)
+            if (not stat.S_ISDIR(opened.st_mode) or opened.st_uid not in (0, os.geteuid()) or
+                    (opened.st_mode & 0o022 and not sticky_root)):
+                fail("selected trust root has a replaceable ancestor", "NeedsClarification")
+        return [opened.st_dev, opened.st_ino]
+    finally:
+        os.close(fd)
 
 
 def has_link_component(path):
@@ -155,6 +180,8 @@ def active_markdown_lines(data):
         fail("constitution source is not UTF-8", "NeedsClarification")
     if "\ue000" in text or "\ue001" in text:
         fail("unsupported Markdown control character", "NeedsClarification")
+    if "\t" in text:
+        fail("tab indentation needs explicit Markdown review", "NeedsClarification")
     active = []
     comment = False
     fence = None
@@ -268,7 +295,7 @@ def active_markdown_lines(data):
         # link labels can split a visible MUST token. Both are outside the
         # deliberately narrow grammar used for inherited rules.
         if (re.match(r"^ {0,3}\[[^]]+\]:", plain) or
-                re.search(r"\[[^]]+\]\s*(?:\([^)]*\)|\[[^]]*\])", plain)):
+                "](" in plain or "][" in plain):
             fail("Markdown links or references need explicit review", "NeedsClarification")
         if re.match(r"^ {0,3}<[!/?A-Za-z]", plain) or re.search(r"(?<![A-Za-z0-9_])<[/!]?[A-Za-z][^>]*>", plain):
             fail("raw HTML is unsupported in normative constitution source", "NeedsClarification")
@@ -306,6 +333,8 @@ def verify_registration(repo, level0_root, workspace_root, obj):
         fail("trusted workspace root must be supplied separately", "NeedsClarification")
     safe_directory(level0_root)
     safe_directory(workspace_root)
+    level0_identity = trusted_root_identity(level0_root)
+    workspace_identity = trusted_root_identity(workspace_root)
     relative = Path("scripts/config/agentic-workspace-fleet.json")
     registry = level0_root / relative
     if has_link_component(registry):
@@ -355,6 +384,7 @@ def verify_registration(repo, level0_root, workspace_root, obj):
     if obj["level"] == 1:
         if parent_path != level0_root / ROOT:
             fail("Level-1 parent must be selected Level-0 constitution", "NeedsClarification")
+        parent_identity = trusted_root_identity(parent_path.parent)
     else:
         parent_rel = str(Path(row["path"]).parent)
         parent_rows = [item for item in entries if isinstance(item, dict) and item.get("path") == parent_rel
@@ -362,15 +392,23 @@ def verify_registration(repo, level0_root, workspace_root, obj):
         expected_parent = workspace_root / parent_rel
         if len(parent_rows) != 1 or parent_path != expected_parent / ROOT or repo.parent != expected_parent:
             fail("Level-2 parent is not its registered Level-1 repository", "NeedsClarification")
+        parent_identity = trusted_root_identity(expected_parent)
         if Path(git_value(expected_parent, "rev-parse", "--show-toplevel")).resolve() != expected_parent.resolve():
             fail("Level-2 parent Git top-level differs from trusted workspace path", "NeedsClarification")
         parent_row = parent_rows[0]
         validated_parent_origin = git_value(parent_path.parent, "remote", "get-url", "origin")
         if validated_parent_origin != parent_row.get("remote"):
             fail("Level-1 parent origin differs from registry", "NeedsClarification")
-    return {"registryPath": str(registry), "registryCommit": git_value(level0_root, "rev-parse", "HEAD"),
+    registry_commit = git_value(level0_root, "rev-parse", "HEAD")
+    if (trusted_root_identity(level0_root) != level0_identity or
+            trusted_root_identity(workspace_root) != workspace_identity or
+            trusted_root_identity(parent_path.parent) != parent_identity):
+        fail("selected trust root changed during validation", "NeedsClarification")
+    return {"registryPath": str(registry), "registryCommit": registry_commit,
             "registrySha256": digest(registry_bytes), "workspaceRoot": str(workspace_root),
-            "canonicalLevel0Root": str(level0_root), "canonicalRepository": str(repo),
+            "workspaceIdentity": workspace_identity, "level0Identity": level0_identity,
+            "parentIdentity": parent_identity, "canonicalLevel0Root": str(level0_root),
+            "canonicalRepository": str(repo),
             "repositoryId": row.get("id"), "validatedOrigin": validated_origin,
             "validatedUpstream": validated_upstream, "validatedParentOrigin": validated_parent_origin,
             "registeredRowSha256": digest(json.dumps(row, sort_keys=True, separators=(",", ":")).encode()),
@@ -931,7 +969,7 @@ def _windows_private_directory(path, additional_trusted=()):
                 if mask & write_rights and ace_sid not in trusted:
                     fail(f"Windows directory grants lower-trust write access "
                          f"({ace_sid}, mask {mask:#x}): {path}", "NeedsClarification")
-            elif ace_type not in (1, 2, 3, 10, 11, 12, 13):
+            elif ace_type not in (1, 2, 3, 10, 12, 13):
                 # Unknown or object-specific allow ACEs cannot be safely evaluated.
                 fail(f"unsupported Windows ACL entry: {path}", "NeedsClarification")
     finally:

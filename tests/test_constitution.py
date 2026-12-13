@@ -316,9 +316,26 @@ class ConstitutionTests(unittest.TestCase):
         for source in (b"[rule]: /reference\n  \"The project MUST retain approvals.\"\n",
                        b"The project M[U](/glossary)ST retain approvals.\n",
                        b"The project M`U`ST retain approvals.\n",
+                       b"[label](/reference \"\nThe project MUST retain approvals.\n\")\n",
+                       b" \tThe project MUST retain approvals.\n",
                        b"`## Governance`\n", b"`### I. Integrity`\n"):
             with self.subTest(source=source), self.assertRaises(module.Rejected):
                 module.active_markdown_lines(source)
+
+    @unittest.skipIf(os.name == "nt", "POSIX trusted-root fixture")
+    def test_selected_trust_root_rejects_replaceable_ancestor(self):
+        spec = importlib.util.spec_from_file_location("constitution_governance", ENGINE)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        trusted = module.trusted_root_identity(self.repo)
+        self.assertEqual(len(trusted), 2)
+        shared = Path(self.temp.name) / "shared"
+        shared.mkdir(mode=0o777)
+        shared.chmod(0o777)
+        child = shared / "selected"
+        child.mkdir()
+        with self.assertRaises(module.Rejected):
+            module.trusted_root_identity(child)
 
     def test_strikethrough_and_oversized_lines_fail_closed(self):
         spec = importlib.util.spec_from_file_location("constitution_governance", ENGINE)
