@@ -111,7 +111,10 @@ def git_executable():
             continue
         if not stat.S_ISREG(info.st_mode) or info.st_file_attributes & 0x400:
             continue
-        _windows_private_directory(candidate.parent)
+        # Windows installation directories can grant TrustedInstaller full
+        # control. Its fixed service SID is OS-trusted, unlike arbitrary SIDs.
+        _windows_private_directory(candidate.parent, {
+            "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"})
         return str(candidate)
     fail("operator-trusted absolute Git executable is unavailable", "NeedsClarification")
 
@@ -842,7 +845,7 @@ def _apply_pair_posix(repo, data, current, preflight=None, expected_identity=Non
             os.close(fd)
 
 
-def _windows_private_directory(path):
+def _windows_private_directory(path, additional_trusted=()):
     """Reject directories writable by any SID outside the operator/OS owners."""
     import ctypes
     from ctypes import wintypes
@@ -899,6 +902,7 @@ def _windows_private_directory(path):
     try:
         # OWNER_RIGHTS (S-1-3-4) resolves to the already verified owner.
         trusted = {operator_sid, "S-1-5-18", "S-1-5-32-544", "S-1-3-0", "S-1-3-4"}
+        trusted.update(additional_trusted)
         if not owner.value or sid_string(owner) not in trusted or not dacl.value:
             fail(f"Windows directory owner or DACL is unsafe: {path}", "NeedsClarification")
 
