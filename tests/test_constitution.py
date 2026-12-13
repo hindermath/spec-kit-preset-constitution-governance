@@ -340,7 +340,11 @@ class ConstitutionTests(unittest.TestCase):
         self.assertIn("Level-1 parent must", result["issues"][0])
 
     def test_provenance_marker_cannot_activate_unapproved_text(self):
-        name = "evil--> INJECTED <!--"
+        malicious = "evil--> INJECTED <!--"
+        name = malicious if os.name != "nt" else "safe-preset-name"
+        context = json.loads(self.context.read_text())
+        context["projectName"] = malicious
+        self.context.write_text(json.dumps(context))
         preset = self.repo / ".specify/presets" / name
         (preset / "templates").mkdir(parents=True)
         (preset / "preset.yml").write_text(
@@ -352,7 +356,7 @@ class ConstitutionTests(unittest.TestCase):
                                     "--apply", "--approved-sha256", sha)
         self.assertEqual(result["result"], "Pass", result)
         payload = (self.repo / "constitution.md").read_text()
-        self.assertNotIn(name, payload)
+        self.assertNotIn(malicious, payload)
         self.assertEqual(payload.count("<!--"), 1)
         self.assertEqual(payload.count("-->"), 1)
 
