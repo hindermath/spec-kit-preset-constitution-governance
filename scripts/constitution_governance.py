@@ -756,7 +756,8 @@ def _windows_private_directory(path):
                 mask = ctypes.c_uint32.from_address(ace.value + 4).value
                 ace_sid = sid_string(ace.value + 8)
                 if mask & write_rights and ace_sid not in trusted:
-                    fail(f"Windows directory grants lower-trust write access: {path}", "NeedsClarification")
+                    fail(f"Windows directory grants lower-trust write access "
+                         f"({ace_sid}, mask {mask:#x}): {path}", "NeedsClarification")
             elif ace_type not in (1, 2, 3, 10, 11, 12, 13):
                 # Unknown or object-specific allow ACEs cannot be safely evaluated.
                 fail(f"unsupported Windows ACL entry: {path}", "NeedsClarification")
