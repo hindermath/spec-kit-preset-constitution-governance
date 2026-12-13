@@ -4,7 +4,6 @@ import datetime as dt
 import hashlib
 import json
 import os
-import stat
 from pathlib import Path
 import subprocess
 import sys
@@ -18,7 +17,40 @@ def git(*args):
                           capture_output=True).stdout
 
 
+def write_sbom(payload):
+    if os.name == "nt":
+        raise SystemExit("release evidence requires the POSIX release runner")
+    flags = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0)
+    root_fd = os.open(ROOT, flags)
+    try:
+        root = os.fstat(root_fd)
+        if root.st_uid != os.geteuid() or root.st_mode & 0o022:
+            raise SystemExit("unsafe release repository directory")
+        try:
+            os.mkdir("dist", mode=0o700, dir_fd=root_fd)
+        except FileExistsError:
+            pass
+        dist_fd = os.open("dist", flags, dir_fd=root_fd)
+        try:
+            directory = os.fstat(dist_fd)
+            if directory.st_uid != os.geteuid() or directory.st_mode & 0o022:
+                raise SystemExit("unsafe release output directory")
+            name = "constitution-governance-v0.1.1.spdx.json"
+            fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+                         0o600, dir_fd=dist_fd)
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(payload)
+                stream.flush()
+                os.fsync(stream.fileno())
+        finally:
+            os.close(dist_fd)
+    finally:
+        os.close(root_fd)
+
+
 def main():
+    if os.name == "nt":
+        raise SystemExit("release evidence requires the POSIX release runner")
     if len(sys.argv) != 1:
         raise SystemExit("usage: build_release_evidence.py")
     commit = git("rev-parse", "HEAD").decode().strip()
@@ -50,19 +82,7 @@ def main():
                               "filesAnalyzed": True, "licenseConcluded": "MIT", "licenseDeclared": "MIT",
                               "copyrightText": "NOASSERTION"}],
                 "files": files, "relationships": relationships}
-    destination = ROOT / "dist/constitution-governance-v0.1.1.spdx.json"
-    for component in (destination, *destination.parents):
-        if not component.exists() and not component.is_symlink():
-            continue
-        attributes = getattr(component.lstat(), "st_file_attributes", 0)
-        if (component.is_symlink() or
-                (hasattr(component, "is_junction") and component.is_junction()) or
-                attributes & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)):
-            raise SystemExit("unsafe release destination")
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    if not destination.parent.is_dir() or destination.exists():
-        raise SystemExit("release destination is not an empty regular directory")
-    destination.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    write_sbom((json.dumps(document, indent=2, sort_keys=True) + "\n").encode("utf-8"))
     print(f"SPDX files: {len(files)} at {commit}")
 
 

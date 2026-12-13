@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import stat
 import subprocess
 import sys
@@ -88,9 +89,36 @@ def has_link_component(path):
     return False
 
 
+def git_executable():
+    if os.name != "nt":
+        candidate = shutil.which("git")
+        if not candidate:
+            fail("trusted Git executable is unavailable", "NeedsClarification")
+        return os.path.realpath(candidate)
+    # Windows process search includes locations outside PATH. Never pass a
+    # bare executable name while processing repository-controlled content.
+    override = os.environ.get("CONSTITUTION_GIT")
+    roots = [Path(os.environ[name]) for name in ("ProgramFiles", "ProgramW6432", "ProgramFiles(x86)")
+             if os.environ.get(name)]
+    candidates = ([Path(override)] if override else
+                  [root / "Git" / folder / "git.exe" for root in roots for folder in ("cmd", "bin")])
+    for candidate in candidates:
+        if not candidate.is_absolute() or has_link_component(candidate):
+            continue
+        try:
+            info = candidate.lstat()
+        except OSError:
+            continue
+        if not stat.S_ISREG(info.st_mode) or info.st_file_attributes & 0x400:
+            continue
+        _windows_private_directory(candidate.parent)
+        return str(candidate)
+    fail("operator-trusted absolute Git executable is unavailable", "NeedsClarification")
+
+
 def git_value(repo, *args):
     try:
-        return subprocess.run(["git", "-C", str(repo), *args], text=True,
+        return subprocess.run([git_executable(), "-C", str(repo), *args], text=True,
                               capture_output=True, check=True).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         fail(f"Git provenance unavailable in {repo}", "NeedsClarification")
@@ -99,11 +127,11 @@ def git_value(repo, *args):
 def committed_bytes(repo, relative, commit="HEAD", limit=MAX_FILE):
     reference = f"{commit}:{relative}"
     try:
-        size = int(subprocess.run(["git", "-C", str(repo), "cat-file", "-s", reference],
+        size = int(subprocess.run([git_executable(), "-C", str(repo), "cat-file", "-s", reference],
                                   text=True, capture_output=True, check=True).stdout.strip())
         if size > limit:
             fail("committed source size exceeds limit")
-        data = subprocess.run(["git", "-C", str(repo), "show", reference],
+        data = subprocess.run([git_executable(), "-C", str(repo), "show", reference],
                               capture_output=True, check=True).stdout
         if len(data) > limit:
             fail("committed source size exceeds limit")
@@ -132,6 +160,8 @@ def active_markdown_lines(data):
     code_start_line = None
     pending = []
     for line_number, source in enumerate(text.splitlines(), 1):
+        if len(source) > 8192:
+            fail("constitution line exceeds parser limit", "NeedsClarification")
         line = source
         if fence is not None:
             if re.match(r"^ {0,3}" + re.escape(fence[0]) + "{" + str(fence[1]) + r",}\s*$", line):
@@ -139,7 +169,28 @@ def active_markdown_lines(data):
             continue
         if code_ticks is None:
             # Keep comment-looking literals inside same-line code spans intact.
-            line = re.sub(r"(`+).*?\1", lambda match: match.group(0).replace("<", "\ue000").replace(">", "\ue001"), line)
+            characters = list(line)
+            span_end = None
+            width = None
+            position = 0
+            while position < len(characters):
+                if characters[position] != "`":
+                    position += 1
+                    continue
+                end = position + 1
+                while end < len(characters) and characters[end] == "`":
+                    end += 1
+                if width is None:
+                    width, span_end = end - position, end
+                elif end - position == width:
+                    for masked in range(span_end, position):
+                        if characters[masked] == "<":
+                            characters[masked] = "\ue000"
+                        elif characters[masked] == ">":
+                            characters[masked] = "\ue001"
+                    width, span_end = None, None
+                position = end
+            line = "".join(characters)
         elif "<!--" in line or "-->" in line:
             fail("comment marker inside multiline code span needs review", "NeedsClarification")
         if comment:
@@ -224,7 +275,8 @@ def active_markdown_lines(data):
             fail("constitution structure inside code span needs review", "NeedsClarification")
         if re.search(r"\bMUST\b", line) and not re.search(r"\bMUST\b", plain):
             fail("MUST split by code span needs explicit review", "NeedsClarification")
-        line = re.sub(r"~~.*?~~", "", line)
+        if "~~" in line:
+            fail("strikethrough needs explicit Markdown review", "NeedsClarification")
         # A visible keyword split by entities or emphasis must not disappear
         # from the inherited rule set through source-level tokenization.
         rendered = html.unescape(line).replace("*", "").replace("_", "")
@@ -360,7 +412,7 @@ def context_from(path, repo, level0_root, workspace_root=None):
         if parent_bytes is None or digest(parent_bytes) != parent["sha256"]:
             fail("parent bytes do not match bound hash")
         try:
-            head = subprocess.run(["git", "-C", str(parent_path.parent), "rev-parse", "HEAD"],
+            head = subprocess.run([git_executable(), "-C", str(parent_path.parent), "rev-parse", "HEAD"],
                                   text=True, capture_output=True, check=True).stdout.strip()
             tracked = committed_bytes(parent_path.parent, "constitution.md", parent["commit"])
         except (OSError, subprocess.CalledProcessError):

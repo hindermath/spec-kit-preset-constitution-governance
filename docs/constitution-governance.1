@@ -32,7 +32,11 @@ rules are checked against authenticated bytes; comments and code blocks do not
 satisfy normative MUST rules. Blockquotes and raw HTML in normative sources
 require clarification, as do ambiguous indented MUST lines or MUST inside
 inline code spans. Windows apply rejects directories with lower-trust
-write ACLs and verifies rollback from in-memory originals.
+write ACLs and verifies rollback from in-memory originals. Normative links,
+reference definitions and strikethrough require clarification. Windows invokes
+only an absolute trusted Git installation; operators with a custom install
+may set CONSTITUTION_GIT to its git.exe path. The release SBOM builder runs
+only on the POSIX release runner.
 .SH EXIT STATUS
 0 means Pass; 1 means Blocked or NeedsClarification. JSON schemaVersion 1.0
 is written to standard output.

@@ -320,6 +320,47 @@ class ConstitutionTests(unittest.TestCase):
             with self.subTest(source=source), self.assertRaises(module.Rejected):
                 module.active_markdown_lines(source)
 
+    def test_strikethrough_and_oversized_lines_fail_closed(self):
+        spec = importlib.util.spec_from_file_location("constitution_governance", ENGINE)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        for source in (b"~~ The project MUST verify signatures. ~~\n",
+                       b"~~The project MUST verify signatures.~~\n",
+                       b"`" * 8193 + b"MUST\n"):
+            with self.subTest(source=source[:60]), self.assertRaises(module.Rejected):
+                module.normative_must_rules(source)
+
+    @unittest.skipUnless(os.name == "nt", "Windows executable search fixture")
+    def test_repository_git_executable_is_never_searched(self):
+        spec = importlib.util.spec_from_file_location("constitution_governance", ENGINE)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        subprocess.run(["git", "init", "-q", "-b", "main", str(self.repo)], check=True)
+        (self.repo / "git.exe").write_bytes(b"not an executable")
+        with mock.patch.dict(os.environ, {"PATH": str(self.repo) + os.pathsep + os.environ["PATH"]}):
+            self.assertEqual(module.git_value(self.repo, "rev-parse", "--is-inside-work-tree"), "true")
+
+    @unittest.skipIf(os.name == "nt", "POSIX directory-descriptor output fixture")
+    def test_release_sbom_writer_rejects_symlink_and_existing_file(self):
+        builder_path = ENGINE.parent / "build_release_evidence.py"
+        spec = importlib.util.spec_from_file_location("release_builder", builder_path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        outside = Path(self.temp.name) / "outside"
+        outside.mkdir()
+        (self.repo / "dist").symlink_to(outside, target_is_directory=True)
+        with mock.patch.object(module, "ROOT", self.repo), self.assertRaises(OSError):
+            module.write_sbom(b"safe\n")
+        self.assertEqual(list(outside.iterdir()), [])
+        (self.repo / "dist").unlink()
+        with mock.patch.object(module, "ROOT", self.repo):
+            module.write_sbom(b"safe\n")
+            with self.assertRaises(FileExistsError):
+                module.write_sbom(b"replacement\n")
+        output = self.repo / "dist/constitution-governance-v0.1.1.spdx.json"
+        self.assertEqual(output.read_bytes(), b"safe\n")
+        self.assertEqual(output.stat().st_mode & 0o777, 0o600)
+
     def test_indented_manifest_root_cannot_hide_addendum(self):
         spec = importlib.util.spec_from_file_location("constitution_governance", ENGINE)
         module = importlib.util.module_from_spec(spec)
