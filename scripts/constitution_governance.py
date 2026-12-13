@@ -243,6 +243,8 @@ def active_markdown_lines(data):
                 fail("nested Markdown fence needs explicit review", "NeedsClarification")
             opening = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
             if opening:
+                if opening.group(1)[0] == "`" and "`" in line[opening.end():]:
+                    fail("backtick fence info string is ambiguous", "NeedsClarification")
                 fence = (opening.group(1)[0], len(opening.group(1)))
                 continue
             # A quote can have unprefixed lazy continuation lines.

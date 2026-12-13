@@ -347,6 +347,16 @@ class ConstitutionTests(unittest.TestCase):
             with self.subTest(source=source[:60]), self.assertRaises(module.Rejected):
                 module.normative_must_rules(source)
 
+    def test_invalid_backtick_fence_cannot_hide_inherited_rule(self):
+        spec = importlib.util.spec_from_file_location("constitution_governance", ENGINE)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        rule = b"The project MUST verify signatures.\n"
+        with self.assertRaises(module.Rejected):
+            module.normative_must_rules(b"```a```\n" + rule + b"```\n")
+        self.assertEqual(module.normative_must_rules(b"```python\n" + rule + b"```\n"), [])
+        self.assertEqual(module.normative_must_rules(b"~~~python\n" + rule + b"~~~\n"), [])
+
     @unittest.skipUnless(os.name == "nt", "Windows executable search fixture")
     def test_repository_git_executable_is_never_searched(self):
         spec = importlib.util.spec_from_file_location("constitution_governance", ENGINE)
