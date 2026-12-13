@@ -46,7 +46,8 @@ secret-scan hook with the same command; it requires `gitleaks`.
    (fuer Level 1/2 mit `--level0-root /abs/level0 --workspace-root /abs/workspace`).
 5. Nach ausdruecklicher Freigabe mit `--apply --approved-sha256 KANDIDAT_HASH
    --approved-preview-sha256 VORSCHAU_HASH` ausfuehren. Der zweite Hash aus
-   `approvalSha256` bindet Kontext, Parent, Registry und Addenda der Vorschau.
+   `approvalSha256` bindet Zielrepository, Operation, beide Ausgangsdateien,
+   Kontext, Parent, Registry und Addenda der Vorschau.
    Auf Windows `pwsh -File scripts/constitution-governance.ps1` mit denselben
    Argumenten nutzen.
 6. `status` und `review` lesen; Update erfordert zusaetzlich
@@ -55,7 +56,8 @@ secret-scan hook with the same command; it requires `gitleaks`.
 *Collect explicit context, resolve installed addenda, draft a complete
 bilingual candidate, preview, approve its candidate and preview hashes, apply, then run Status
 and Review. Update additionally requires the existing root hash and a version
-increase. For Levels 1 and 2, select a trusted Level-0 checkout separately;
+increase. The preview hash binds the target repository, operation, current pair,
+context, parent and addenda. For Levels 1 and 2, select a trusted Level-0 checkout separately;
 its committed fleet registry and the separately selected workspace root bind
 the exact repository path, origin and fork
 upstream. The scripts do not invoke the core constitution command.*
@@ -80,6 +82,9 @@ Der Validator prueft `MUST`-Zeilen der geerbten Verfassung und installierter
 Constitution-Addenda sowie deren Hash-Bindung. Fachliche Widersprueche und
 andere Regelstaerken benoetigen weiterhin einen semantischen Review. Die
 Kontextdatei enthaelt lokale absolute Pfade und gehoert nicht ins Repository.
+Der dauerhafte Marker bindet den vollstaendigen Kontext-Hash; Status und Review
+melden anschliessende Kontextabweichungen. Geerbte und installierte `MUST`-Regeln
+zaehlen nur als aktive Markdown-Zeilen, nicht in Kommentaren, Zitaten oder Code.
 Manifest-Addenda werden nur aus der dokumentierten YAML-Teilmenge gelesen;
 unbekannte Syntax fuehrt zu `NeedsClarification`. Eingabedateien, Git-Quellen
 und die gesamte Addenda-Menge besitzen Groessenlimits. Der Provenienzmarker
@@ -96,4 +101,5 @@ Produkt und Entwicklungsinfrastruktur ab.
 
 *Unknown levels, parent sources and rule strength require human input. An
 active Charter configuration blocks writes. A hard crash requires manual
-inspection. Installation grants no delivery authority.*
+inspection. The persisted marker binds the complete context hash, and inactive
+Markdown cannot satisfy mandatory rules. Installation grants no delivery authority.*

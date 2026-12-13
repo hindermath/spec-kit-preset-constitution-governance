@@ -9,6 +9,9 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       archive_sha: ${{ steps.hash.outputs.archive_sha }}
+      sbom_sha: ${{ steps.hash.outputs.sbom_sha }}
+      tag_object: ${{ steps.hash.outputs.tag_object }}
+      commit: ${{ steps.hash.outputs.commit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -32,7 +35,11 @@ jobs:
           (cd dist && sha256sum constitution-governance-v0.1.1.zip constitution-governance-v0.1.1.spdx.json > SHA256SUMS)
       - name: Bind archive digest
         id: hash
-        run: echo "archive_sha=$(sha256sum dist/constitution-governance-v0.1.1.zip | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "archive_sha=$(sha256sum dist/constitution-governance-v0.1.1.zip | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "sbom_sha=$(sha256sum dist/constitution-governance-v0.1.1.spdx.json | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "tag_object=$(git rev-parse "refs/tags/$GITHUB_REF_NAME")" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: constitution-governance-v0.1.1
@@ -60,17 +67,32 @@ jobs:
       - name: Verify transferred artifacts
         env:
           EXPECTED_ARCHIVE_SHA: ${{ needs.build.outputs.archive_sha }}
+          EXPECTED_SBOM_SHA: ${{ needs.build.outputs.sbom_sha }}
+          EXPECTED_COMMIT: ${{ needs.build.outputs.commit }}
         run: |
           cd dist
           sha256sum -c SHA256SUMS
           test "$(sha256sum constitution-governance-v0.1.1.zip | cut -d ' ' -f1)" = "$EXPECTED_ARCHIVE_SHA"
+          test "$(sha256sum constitution-governance-v0.1.1.spdx.json | cut -d ' ' -f1)" = "$EXPECTED_SBOM_SHA"
           cd ..
+          test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
           git merge-base --is-ancestor HEAD origin/main
           git archive --format=zip --prefix=constitution-governance-v0.1.1/ HEAD > "$RUNNER_TEMP/constitution-governance-v0.1.1.zip"
           cmp "$RUNNER_TEMP/constitution-governance-v0.1.1.zip" dist/constitution-governance-v0.1.1.zip
-          cp dist/constitution-governance-v0.1.1.spdx.json "$RUNNER_TEMP/constitution-governance-v0.1.1.spdx.json"
-          python scripts/build_release_evidence.py
-          cmp "$RUNNER_TEMP/constitution-governance-v0.1.1.spdx.json" dist/constitution-governance-v0.1.1.spdx.json
+          python - <<'PY'
+          import hashlib, json, zipfile
+          from pathlib import Path
+          prefix = "constitution-governance-v0.1.1/"
+          sbom = json.loads(Path("dist/constitution-governance-v0.1.1.spdx.json").read_text())
+          records = {entry["fileName"].removeprefix("./"): entry["checksums"][0]["checksumValue"]
+                     for entry in sbom["files"]}
+          with zipfile.ZipFile("dist/constitution-governance-v0.1.1.zip") as archive:
+              names = {name[len(prefix):] for name in archive.namelist()
+                       if name.startswith(prefix) and not name.endswith("/")}
+              assert set(records) == names
+              for name, expected in records.items():
+                  assert hashlib.sha256(archive.read(prefix + name)).hexdigest() == expected
+          PY
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: dist/constitution-governance-v0.1.1.zip
@@ -78,7 +100,24 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EXPECTED_ARCHIVE_SHA: ${{ needs.build.outputs.archive_sha }}
+          EXPECTED_SBOM_SHA: ${{ needs.build.outputs.sbom_sha }}
+          EXPECTED_TAG_OBJECT: ${{ needs.build.outputs.tag_object }}
+          EXPECTED_COMMIT: ${{ needs.build.outputs.commit }}
         run: |
           (cd dist && sha256sum -c SHA256SUMS)
           test "$(sha256sum dist/constitution-governance-v0.1.1.zip | cut -d ' ' -f1)" = "$EXPECTED_ARCHIVE_SHA"
+          test "$(sha256sum dist/constitution-governance-v0.1.1.spdx.json | cut -d ' ' -f1)" = "$EXPECTED_SBOM_SHA"
+          remote_ref="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME")"
+          remote_type="$(jq -r '.object.type' <<< "$remote_ref")"
+          remote_object="$(jq -r '.object.sha' <<< "$remote_ref")"
+          test "$remote_object" = "$EXPECTED_TAG_OBJECT"
+          if [ "$remote_type" = tag ]; then
+            remote_tag="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$remote_object")"
+            test "$(jq -r '.object.type' <<< "$remote_tag")" = commit
+            remote_commit="$(jq -r '.object.sha' <<< "$remote_tag")"
+          else
+            test "$remote_type" = commit
+            remote_commit="$remote_object"
+          fi
+          test "$remote_commit" = "$EXPECTED_COMMIT"
           gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "$GITHUB_REF_NAME" --notes "Constitution Governance preset v0.1.1 security corrections with source SBOM and build provenance."

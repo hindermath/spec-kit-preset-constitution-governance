@@ -25,6 +25,10 @@ candidate SHA-256. Levels 1/2 require a separately selected trusted Level-0
 checkout with a committed registry and separately selected trusted workspace
 root. The repository path must match the registry exactly. Review and Status are read-only. A stale
 lock requires manual inspection.
+.PP
+The preview approval SHA-256 binds the repository, operation, current pair,
+context and installed addenda. Parent rules are checked against authenticated
+bytes; comments, quotes and code blocks do not satisfy normative MUST rules.
 .SH EXIT STATUS
 0 means Pass; 1 means Blocked or NeedsClarification. JSON schemaVersion 1.0
 is written to standard output.

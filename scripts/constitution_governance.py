@@ -8,7 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
+import secrets
 import stat
 import subprocess
 import sys
@@ -112,6 +112,66 @@ def committed_bytes(repo, relative, commit="HEAD", limit=MAX_FILE):
 def matches_committed(worktree, committed):
     # Windows checkout may convert LF in a Git blob to CRLF in the worktree.
     return worktree == committed or worktree.replace(b"\r\n", b"\n") == committed
+
+
+def active_markdown_lines(data):
+    try:
+        text = data.decode("utf-8")
+    except UnicodeError:
+        fail("constitution source is not UTF-8", "NeedsClarification")
+    active = []
+    comment = False
+    fence = None
+    html_tag = None
+    for source in text.splitlines():
+        line = source
+        if fence is not None:
+            if re.match(r"^ {0,3}" + re.escape(fence[0]) + "{" + str(fence[1]) + r",}\s*$", line):
+                fence = None
+            continue
+        if comment:
+            end = line.find("-->")
+            if end < 0:
+                continue
+            line = line[end + 3:]
+            comment = False
+        while "<!--" in line:
+            start = line.find("<!--")
+            end = line.find("-->", start + 4)
+            if end < 0:
+                line = line[:start]
+                comment = True
+                break
+            line = line[:start] + line[end + 3:]
+        opening = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+        if opening:
+            fence = (opening.group(1)[0], len(opening.group(1)))
+            continue
+        if html_tag is not None:
+            if re.search(r"</" + re.escape(html_tag) + r"\s*>", line, re.I):
+                html_tag = None
+            continue
+        if re.match(r"^( {4}|\t| {0,3}>)", line):
+            continue
+        raw_html = re.match(r"^ {0,3}<([A-Za-z][A-Za-z0-9]*)\b[^>]*>", line)
+        if raw_html:
+            tag = raw_html.group(1)
+            if not re.search(r"</" + re.escape(tag) + r"\s*>", line, re.I):
+                html_tag = tag
+            continue
+        if re.search(r"<[/!]?[A-Za-z][^>]*>", line):
+            continue
+        line = re.sub(r"(`+).*?\1", "", line)
+        line = re.sub(r"~~.*?~~", "", line)
+        if line.strip():
+            active.append(line.strip())
+    if comment or fence is not None or html_tag is not None:
+        fail("unclosed inactive Markdown construct", "NeedsClarification")
+    return active
+
+
+def normative_must_rules(data):
+    return [line for line in active_markdown_lines(data) if re.search(r"\bMUST\b", line)]
 
 
 def verify_registration(repo, level0_root, workspace_root, obj):
@@ -226,6 +286,7 @@ def context_from(path, repo, level0_root, workspace_root=None):
             fail("parent commit is not available in its repository")
         if head != parent["commit"] or not matches_committed(parent_bytes, tracked):
             fail("parent HEAD or committed bytes do not match binding")
+        obj["_parentMustRules"] = normative_must_rules(parent_bytes)
     elif obj.get("parent"):
         fail("level 0 cannot declare a parent")
     if obj["level"] == 2:
@@ -248,27 +309,22 @@ def validate_candidate(data, ctx):
         fail("candidate size or encoding invalid")
     if re.search(r"\[[A-Z][A-Z0-9_]+\]", text):
         fail("unresolved template placeholder")
-    if not text.startswith("# ") or "## Governance" not in text or not re.search(r"(?m)^### .+", text):
+    lines = active_markdown_lines(data)
+    if not lines or not lines[0].startswith("# ") or lines.count("## Governance") != 1 or not any(line.startswith("### ") for line in lines):
         fail("constitution sections missing")
-    match = VERSION.search(text)
-    if not match:
+    versions = [VERSION.fullmatch(line) for line in lines if VERSION.fullmatch(line)]
+    if len(versions) != 1:
         fail("version or dates missing")
+    match = versions[0]
     try:
         dates = [dt.date.fromisoformat(x) for x in match.groups()[3:]]
     except ValueError:
         fail("invalid constitution date")
     if dates[0].isoformat() != ctx["ratified"] or dates[1] < dates[0]:
         fail("constitution dates conflict with context")
-    active_text = re.sub(r"(?s)<!--.*?-->", "", text)
-    active_text = re.sub(r"(?ms)^```.*?^```\s*$", "", active_text)
-    active_lines = {line.strip() for line in active_text.splitlines()}
+    active_lines = set(lines)
     if ctx["level"] > 0:
-        try:
-            parent_text = safe_file(Path(ctx["parent"]["path"])).decode("utf-8")
-        except UnicodeError:
-            fail("parent is not UTF-8")
-        required = [line.strip() for line in parent_text.splitlines()
-                    if re.search(r"\bMUST\b", line)]
+        required = ctx["_parentMustRules"]
         missing = [line for line in required if line not in active_lines]
         if missing:
             fail("candidate omits inherited MUST rules", "NeedsClarification")
@@ -281,7 +337,8 @@ def validate_candidate(data, ctx):
 def marker(ctx):
     parent = ctx.get("parent")
     registration = ctx.get("verifiedRegistration")
-    binding = {"schemaVersion": "1.0", "level": ctx["level"], "repositoryMode": ctx["repositoryMode"],
+    binding = {"schemaVersion": "1.0", "contextSha256": ctx["_contextSha256"],
+               "level": ctx["level"], "repositoryMode": ctx["repositoryMode"],
                "parent": {"sha256": parent["sha256"], "commit": parent["commit"]} if parent else None,
                "projectName": ctx["projectName"],
                "registration": {"repositoryId": registration["repositoryId"],
@@ -294,6 +351,15 @@ def marker(ctx):
     raw = json.dumps(binding, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
     encoded = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
     return (MARKER + encoded + " -->\n").encode("ascii")
+
+
+def approval_digest(repo, operation, ctx, candidate, root, memory):
+    binding = {"schemaVersion": "1.0", "repository": os.path.realpath(repo),
+               "operation": operation, "contextSha256": ctx["_contextSha256"],
+               "candidateSha256": digest(candidate), "markerSha256": digest(marker(ctx)),
+               "rootSha256": digest(root) if root is not None else None,
+               "memorySha256": digest(memory) if memory is not None else None}
+    return digest(json.dumps(binding, sort_keys=True, separators=(",", ":")).encode("utf-8"))
 
 
 def pair(repo):
@@ -484,17 +550,173 @@ def installed_addenda(repo):
                 total_bytes += len(payload)
                 if total_bytes > MAX_ADDENDA_TOTAL:
                     fail("installed addenda exceed aggregate size limit")
-                try:
-                    normative = [line.strip() for line in payload.decode("utf-8").splitlines()
-                                 if re.search(r"\bMUST\b", line)]
-                except UnicodeError:
-                    fail("constitution addendum is not UTF-8")
+                normative = normative_must_rules(payload)
                 found.append({"presetId": item.name, "manifestSha256": digest(manifest),
                               "file": relative.as_posix(), "sha256": digest(payload), "mustRules": normative})
     return found
 
 
-def apply_pair(repo, data, current, preflight=None):
+def _bound_directory(path, parent_fd=None):
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags, dir_fd=parent_fd)
+    opened = os.fstat(fd)
+    if not stat.S_ISDIR(opened.st_mode) or opened.st_mode & 0o022 or opened.st_uid != os.geteuid():
+        os.close(fd)
+        fail("apply requires a private directory owned by the current user", "NeedsClarification")
+    return fd
+
+
+def _bound_file(parent_fd, name):
+    try:
+        fd = os.open(name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0), dir_fd=parent_fd)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(fd, "rb") as stream:
+        opened = os.fstat(stream.fileno())
+        if not stat.S_ISREG(opened.st_mode) or opened.st_size > MAX_FILE:
+            fail("unsafe constitution target")
+        data = stream.read(MAX_FILE + 1)
+        if len(data) > MAX_FILE:
+            fail("constitution target exceeds size limit")
+        return data
+
+
+def _bound_write(parent_fd, name, data):
+    fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+                 0o600, dir_fd=parent_fd)
+    with os.fdopen(fd, "wb") as stream:
+        stream.write(data)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def _apply_pair_posix(repo, data, current, preflight=None):
+    if not all(fn in os.supports_dir_fd for fn in (os.open, os.mkdir, os.unlink, os.rmdir, os.rename)):
+        fail("descriptor-relative apply is unavailable", "NeedsClarification")
+    for folder in (repo, repo / ".specify", repo / ".specify/memory"):
+        safe_directory(folder)
+    opened = []
+    lock_created = False
+    lock_fd = None
+    cleanup_lock = True
+    staged = []
+    replaced = []
+    lock_name = ".constitution-governance.lock"
+    try:
+        repo_fd = _bound_directory(repo)
+        opened.append(repo_fd)
+        specify_fd = _bound_directory(".specify", repo_fd)
+        opened.append(specify_fd)
+        memory_fd = _bound_directory("memory", specify_fd)
+        opened.append(memory_fd)
+        parents = (repo_fd, memory_fd)
+        names = (ROOT.name, MIRROR.name)
+        if tuple(_bound_file(parents[i], names[i]) for i in range(2)) != current:
+            fail("files changed after preview")
+        try:
+            os.mkdir(lock_name, 0o700, dir_fd=specify_fd)
+        except FileExistsError:
+            fail("prior or concurrent operation requires inspection", "NeedsClarification")
+        lock_created = True
+        lock_fd = _bound_directory(lock_name, specify_fd)
+        opened.append(lock_fd)
+        if preflight:
+            preflight()
+        for i in range(2):
+            stage_name = ".constitution-governance-" + secrets.token_hex(16)
+            _bound_write(parents[i], stage_name, data)
+            staged.append((parents[i], stage_name))
+        for i in range(2):
+            if preflight:
+                preflight()
+            if current[i] is not None:
+                _bound_write(lock_fd, f"backup-{i}", current[i])
+            if _bound_file(parents[i], names[i]) != current[i]:
+                fail("target changed during apply")
+            os.replace(staged[i][1], names[i], src_dir_fd=parents[i], dst_dir_fd=parents[i])
+            replaced.append(i)
+        if tuple(_bound_file(parents[i], names[i]) for i in range(2)) != (data, data):
+            fail("post-write mirror mismatch")
+        if pair(repo) != (data, data):
+            fail("visible constitution pair changed during apply")
+    except Exception:
+        try:
+            if lock_created:
+                for i in reversed(replaced):
+                    if current[i] is None:
+                        os.unlink(names[i], dir_fd=parents[i])
+                    else:
+                        os.replace(f"backup-{i}", names[i],
+                                   src_dir_fd=lock_fd, dst_dir_fd=parents[i])
+        except Exception:
+            cleanup_lock = False
+            raise
+        raise
+    finally:
+        for parent_fd, name in staged:
+            try:
+                os.unlink(name, dir_fd=parent_fd)
+            except FileNotFoundError:
+                pass
+        if lock_created and cleanup_lock and lock_fd is not None:
+            for name in ("backup-0", "backup-1"):
+                try:
+                    os.unlink(name, dir_fd=lock_fd)
+                except FileNotFoundError:
+                    pass
+            os.rmdir(lock_name, dir_fd=specify_fd)
+        for fd in reversed(opened):
+            os.close(fd)
+
+
+def _pin_windows_directory(path):
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel.CreateFileW
+    create.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                       wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    create.restype = wintypes.HANDLE
+    close = kernel.CloseHandle
+    close.argtypes = [wintypes.HANDLE]
+    close.restype = wintypes.BOOL
+    handle = create(str(path), 0x80, 0x01 | 0x02, None, 3,
+                    0x02000000 | 0x00200000, None)
+    if not handle or handle == ctypes.c_void_p(-1).value:
+        fail(f"cannot pin Windows directory: {path}", "NeedsClarification")
+    try:
+        if has_link_component(path) or not path.is_dir() or getattr(path.lstat(), "st_file_attributes", 0) & 0x400:
+            fail(f"unsafe Windows directory: {path}", "NeedsClarification")
+    except Exception:
+        close(handle)
+        raise
+    return handle
+
+
+def _close_windows_handle(handle):
+    import ctypes
+    from ctypes import wintypes
+    close = ctypes.WinDLL("kernel32", use_last_error=True).CloseHandle
+    close.argtypes = [wintypes.HANDLE]
+    close.restype = wintypes.BOOL
+    if not close(handle):
+        fail("cannot release pinned Windows directory", "NeedsClarification")
+
+
+def _apply_pair_windows(repo, data, current, preflight=None):
+    pinned = []
+    try:
+        for folder in reversed((repo, *repo.parents)):
+            pinned.append(_pin_windows_directory(folder))
+        for folder in (repo / ".specify", repo / ".specify/memory"):
+            pinned.append(_pin_windows_directory(folder))
+        _apply_pair_windows_pinned(repo, data, current, preflight, pinned)
+    finally:
+        for handle in reversed(pinned):
+            _close_windows_handle(handle)
+
+
+def _apply_pair_windows_pinned(repo, data, current, preflight, pinned):
     lock = repo / ".specify/.constitution-governance.lock"
     if lock.exists() or lock.is_symlink():
         fail("prior or concurrent operation requires inspection", "NeedsClarification")
@@ -505,6 +727,8 @@ def apply_pair(repo, data, current, preflight=None):
     staged = []
     replaced = []
     cleanup_lock = True
+    lock_handle = _pin_windows_directory(lock)
+    pinned.append(lock_handle)
     try:
         observed = pair(repo)
         if observed != current:
@@ -552,7 +776,17 @@ def apply_pair(repo, data, current, preflight=None):
         for staged_file in staged:
             staged_file.unlink(missing_ok=True)
         if cleanup_lock:
-            shutil.rmtree(lock)
+            for name in ("backup-0", "backup-1"):
+                (lock / name).unlink(missing_ok=True)
+            _close_windows_handle(lock_handle)
+            pinned.remove(lock_handle)
+            lock.rmdir()
+
+
+def apply_pair(repo, data, current, preflight=None):
+    if os.name == "nt":
+        return _apply_pair_windows(repo, data, current, preflight)
+    return _apply_pair_posix(repo, data, current, preflight)
 
 
 def main():
@@ -611,8 +845,7 @@ def main():
                 if new_version <= old_version:
                     fail("version must increase")
             result["candidateSha256"] = digest(candidate)
-            result["approvalSha256"] = digest((ctx["_contextSha256"] + digest(candidate) +
-                                                digest(marker(ctx))).encode("ascii"))
+            result["approvalSha256"] = approval_digest(repo, args.operation, ctx, candidate, root, memory)
             result["plannedPaths"] = [str(ROOT), str(MIRROR)]
             if args.apply:
                 if not SHA.fullmatch(args.approved_sha256 or "") or args.approved_sha256 != digest(candidate):
@@ -630,6 +863,9 @@ def main():
                         fail("context or registration changed during apply")
                     if installed_addenda(repo) != ctx["addenda"]:
                         fail("installed addenda changed during apply")
+                    observed["addenda"] = ctx["addenda"]
+                    if approval_digest(repo, args.operation, observed, candidate, root, memory) != args.approved_preview_sha256:
+                        fail("approved target or state changed during apply")
                 apply_pair(repo, payload, (root, memory), preflight)
                 result["changedPaths"] = result["plannedPaths"]
                 result["rootSha256"] = result["memorySha256"] = digest(payload)

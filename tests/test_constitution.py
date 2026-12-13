@@ -137,11 +137,15 @@ class ConstitutionTests(unittest.TestCase):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         replace = module.os.replace
+        stage_replacements = 0
 
-        def fail_second(source, target):
-            if Path(target) == self.repo / ".specify/memory/constitution.md":
-                raise OSError("simulated second replacement failure")
-            return replace(source, target)
+        def fail_second(source, target, **kwargs):
+            nonlocal stage_replacements
+            if ".constitution-governance-" in str(source):
+                stage_replacements += 1
+                if stage_replacements == 2:
+                    raise OSError("simulated second replacement failure")
+            return replace(source, target, **kwargs)
 
         with mock.patch.object(module.os, "replace", side_effect=fail_second):
             with self.assertRaises(OSError):
@@ -149,6 +153,35 @@ class ConstitutionTests(unittest.TestCase):
         self.assertFalse((self.repo / "constitution.md").exists())
         self.assertFalse((self.repo / ".specify/memory/constitution.md").exists())
         self.assertFalse((self.repo / ".specify/.constitution-governance.lock").exists())
+
+    @unittest.skipIf(os.name == "nt", "POSIX directory-descriptor race fixture")
+    def test_memory_directory_swap_cannot_write_outside_repository(self):
+        spec = importlib.util.spec_from_file_location("constitution_governance", ENGINE)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        external = Path(self.temp.name) / "external"
+        external.mkdir()
+        (external / "constitution.md").write_text("external remains")
+        memory = self.repo / ".specify/memory"
+        moved = self.repo / ".specify/moved-memory"
+        replace = module.os.replace
+        stage_replacements = 0
+
+        def swap_before_second(source, target, **kwargs):
+            nonlocal stage_replacements
+            if ".constitution-governance-" in str(source):
+                stage_replacements += 1
+                if stage_replacements == 2:
+                    memory.rename(moved)
+                    memory.symlink_to(external, target_is_directory=True)
+            return replace(source, target, **kwargs)
+
+        with mock.patch.object(module.os, "replace", side_effect=swap_before_second):
+            with self.assertRaises(module.Rejected):
+                module.apply_pair(self.repo, b"complete\n", (None, None))
+        self.assertEqual((external / "constitution.md").read_text(), "external remains")
+        self.assertFalse((self.repo / "constitution.md").exists())
+        self.assertFalse((moved / "constitution.md").exists())
 
     def test_charter_blocks_create(self):
         (self.repo / ".specify/charter").mkdir()
@@ -207,6 +240,36 @@ class ConstitutionTests(unittest.TestCase):
         p, j = self.run_engine("create", "--candidate", str(self.candidate))
         self.assertEqual(j["result"], "NeedsClarification", j)
 
+    def test_candidate_uses_bound_parent_rules_without_rereading_path(self):
+        spec = importlib.util.spec_from_file_location("constitution_governance", ENGINE)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        strong = "The project MUST preserve the bound parent rule."
+        ctx = {"level": 1, "ratified": "2026-12-12", "_parentMustRules": [strong], "addenda": []}
+        with mock.patch.object(module, "safe_file", side_effect=AssertionError("parent reread")):
+            with self.assertRaises(module.Rejected) as rejected:
+                module.validate_candidate(self.candidate.read_bytes(), ctx)
+        self.assertIn("omits inherited MUST", str(rejected.exception))
+
+    def test_inactive_markdown_cannot_satisfy_structure_or_required_rules(self):
+        original = self.candidate.read_text()
+        version = "**Version**: 0.1.0 | **Ratified**: 2026-12-12 | **Last Amended**: 2026-12-12"
+        self.candidate.write_text(original.replace(version, "<!-- " + version + " -->"))
+        _, result = self.run_engine("create", "--candidate", str(self.candidate))
+        self.assertEqual(result["result"], "Blocked", result)
+        self.candidate.write_text(original)
+        rule = "The project MUST preserve the installed rule."
+        preset = self.repo / ".specify/presets/example"
+        (preset / "templates").mkdir(parents=True)
+        (preset / "preset.yml").write_text(
+            'provides:\n  templates:\n    - type: "template"\n'
+            '      name: "constitution-template"\n      file: "templates/addendum.md"\n')
+        (preset / "templates/addendum.md").write_text("## Rules\n\n" + rule + "\n")
+        for wrapper in ("~~~\n" + rule + "\n~~~\n", "    " + rule + "\n", "> " + rule + "\n"):
+            self.candidate.write_text(original + "\n" + wrapper)
+            _, result = self.run_engine("create", "--candidate", str(self.candidate))
+            self.assertEqual(result["result"], "NeedsClarification", result)
+
     def test_external_level_two_requires_facts_and_parent(self):
         parent, commit = self.make_parent(level=2)
         data = json.loads(self.context.read_text())
@@ -259,6 +322,29 @@ class ConstitutionTests(unittest.TestCase):
                                     "--approved-preview-sha256", original_approval)
         self.assertEqual(result["result"], "Blocked", result)
         self.assertFalse((self.repo / "constitution.md").exists())
+
+    def test_level_zero_approval_cannot_be_replayed_in_another_repo(self):
+        _, preview = self.run_engine("create", "--candidate", str(self.candidate))
+        other = Path(self.temp.name) / "other-repo"
+        (other / ".specify/memory").mkdir(parents=True)
+        proc = subprocess.run([sys.executable, str(ENGINE), "create", "--repo", str(other),
+                               "--context", str(self.context), "--candidate", str(self.candidate),
+                               "--apply", "--approved-sha256", preview["candidateSha256"],
+                               "--approved-preview-sha256", preview["approvalSha256"]],
+                              text=True, capture_output=True)
+        self.assertEqual(json.loads(proc.stdout)["result"], "Blocked")
+        self.assertFalse((other / "constitution.md").exists())
+
+    def test_context_drift_is_detected_after_apply(self):
+        sha = hashlib.sha256(self.candidate.read_bytes()).hexdigest()
+        _, applied = self.run_engine("create", "--candidate", str(self.candidate),
+                                     "--apply", "--approved-sha256", sha)
+        self.assertEqual(applied["result"], "Pass", applied)
+        context = json.loads(self.context.read_text())
+        context["purpose"] = "Changed after approval"
+        self.context.write_text(json.dumps(context))
+        _, status = self.run_engine("status")
+        self.assertEqual(status["result"], "NeedsClarification", status)
 
     def test_installed_addendum_rules_are_required_and_bound(self):
         preset = self.repo / ".specify/presets/example"
@@ -440,6 +526,10 @@ class ConstitutionTests(unittest.TestCase):
         self.assertIn("needs: build", workflow)
         self.assertIn("git archive --format=zip", workflow)
         self.assertIn('cmp "$RUNNER_TEMP/constitution-governance-v0.1.1.zip"', workflow)
+        publish = workflow.split("  publish:\n", 1)[1]
+        self.assertNotIn("python scripts/build_release_evidence.py", publish)
+        self.assertIn("remote_ref=", publish)
+        self.assertIn("EXPECTED_TAG_OBJECT", publish)
 
 
 if __name__ == "__main__":
