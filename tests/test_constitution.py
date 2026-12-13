@@ -376,6 +376,17 @@ class ConstitutionTests(unittest.TestCase):
         _, result = self.run_engine("create", "--candidate", str(self.candidate))
         self.assertEqual(result["result"], "NeedsClarification", result)
 
+    def test_addendum_path_cannot_escape_its_installed_preset(self):
+        preset = self.repo / ".specify/presets/example"
+        preset.mkdir(parents=True)
+        (self.repo / ".specify/presets/outside.md").write_text("MUST escape")
+        (preset / "preset.yml").write_text(
+            'provides:\n  templates:\n    - type: "template"\n'
+            '      name: "constitution-template"\n      file: "../outside.md"\n')
+        _, result = self.run_engine("create", "--candidate", str(self.candidate))
+        self.assertEqual(result["result"], "Blocked", result)
+        self.assertIn("unsafe constitution addendum path", result["issues"][0])
+
     def test_oversized_candidate_is_rejected_before_full_read(self):
         with self.candidate.open("wb") as stream:
             stream.truncate(2 * 1024 * 1024)

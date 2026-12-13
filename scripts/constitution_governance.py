@@ -474,7 +474,11 @@ def installed_addenda(repo):
                 payload_path = item / relative
                 if relative.is_absolute() or ".." in relative.parts or has_link_component(payload_path):
                     fail("unsafe constitution addendum path")
-                payload = safe_file(payload_path, MAX_ADDENDUM)
+                preset_root = os.path.realpath(item)
+                canonical_payload = os.path.realpath(payload_path)
+                if not canonical_payload.startswith(preset_root + os.sep):
+                    fail("constitution addendum escapes installed preset")
+                payload = safe_file(Path(canonical_payload), MAX_ADDENDUM)
                 if payload is None:
                     fail("constitution addendum missing")
                 total_bytes += len(payload)
