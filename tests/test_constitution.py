@@ -412,7 +412,7 @@ class ConstitutionTests(unittest.TestCase):
             module.write_sbom(b"safe\n")
             with self.assertRaises(FileExistsError):
                 module.write_sbom(b"replacement\n")
-        output = self.repo / "dist/constitution-governance-v0.1.3.spdx.json"
+        output = self.repo / "dist/constitution-governance-v0.1.4.spdx.json"
         self.assertEqual(output.read_bytes(), b"safe\n")
         self.assertEqual(output.stat().st_mode & 0o777, 0o600)
 
@@ -601,6 +601,16 @@ class ConstitutionTests(unittest.TestCase):
                                     "--workspace-root", str(untrusted_root))
         self.assertEqual(result["result"], "NeedsClarification", result)
 
+    def test_validation_pins_only_trusted_ancestors(self):
+        spec = importlib.util.spec_from_file_location("constitution_governance", ENGINE)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with mock.patch.object(module, "safe_file", side_effect=AssertionError("context read")), \
+                mock.patch.object(module, "_pin_windows_directory", side_effect=lambda path: path):
+            handles = module._pin_windows_validation_roots(self.repo, self.context, None, None)
+        self.assertIn(self.repo.parent, handles)
+        self.assertIn(self.repo, handles)
+
     def test_unregistered_parent_is_rejected_before_file_read(self):
         parent, commit = self.make_parent()
         data = json.loads(self.context.read_text())
@@ -755,13 +765,13 @@ class ConstitutionTests(unittest.TestCase):
         self.assertIn("  publish:", workflow)
         self.assertIn("needs: build", workflow)
         self.assertIn("git archive --format=zip", workflow)
-        self.assertIn('cmp "$RUNNER_TEMP/constitution-governance-v0.1.3.zip"', workflow)
+        self.assertIn('cmp "$RUNNER_TEMP/constitution-governance-v0.1.4.zip"', workflow)
         publish = workflow.split("  publish:\n", 1)[1]
         self.assertNotIn("python scripts/build_release_evidence.py", publish)
         self.assertIn("python -I -", publish)
         self.assertIn('cd "$RUNNER_TEMP"', publish)
         self.assertNotIn("dist/*", publish)
-        self.assertIn("tags: ['v0.1.3']", workflow)
+        self.assertIn("tags: ['v0.1.4']", workflow)
         self.assertIn("assert sbom ==", publish)
         self.assertIn('read_bytes() == checksums', publish)
         self.assertIn('test "$actual_files" = "$expected_files"', publish)

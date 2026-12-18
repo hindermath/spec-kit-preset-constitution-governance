@@ -1,13 +1,23 @@
 # Constitution Governance / Verfassungs-Governance
 
-Spec Kit Preset v0.1.3 fuer die Erstellung und Pflege von Verfassungen in
+Spec Kit Preset v0.1.4 fuer die Erstellung und Pflege von Verfassungen in
 Level-0-, Level-1- und Level-2-Repositories. Es funktioniert auch nach der
 Registrierung eines extern erstellten Git-Repositories oder Forks. Der
 vorhandene Spec-Kit-Befehl `speckit.constitution` ist keine Voraussetzung.
 
-*Spec Kit preset v0.1.3 for creating and maintaining Level 0, 1 and 2
+*Spec Kit preset v0.1.4 for creating and maintaining Level 0, 1 and 2
 constitutions, including registered external Git repositories and forks. It
 does not require the core `speckit.constitution` command.*
+
+## Vertrauensgrenzen / Trust boundaries (v0.1.4)
+
+Der Elternpfad im Kontext ist ein Vergleichswert. Datei- und Git-Zugriffe
+verwenden den gewählten Level-0-Klon oder das registrierte Elternverzeichnis.
+Der Routing-Test prüft den angegebenen Pfad gegen das aktuelle Projekt.
+
+The context parent path is a claim to verify. File and Git operations use
+the selected Level 0 checkout or registered parent directory. The routing
+test checks the supplied path against the current project.
 
 ## Routing ab v0.1.3 / Routing from v0.1.3
 
@@ -24,7 +34,7 @@ the script-only status command.
 ## Installation / Installation
 
 ```bash
-specify preset add --from https://github.com/hindermath/spec-kit-preset-constitution-governance/archive/refs/tags/v0.1.3.zip --priority 5
+specify preset add --from https://github.com/hindermath/spec-kit-preset-constitution-governance/archive/refs/tags/v0.1.4.zip --priority 5
 specify preset list
 specify preset info constitution-governance
 specify preset resolve constitution-governance-draft
@@ -158,5 +168,7 @@ commands and removes one required field per disposable copy. Without the
 path only the local contract test runs.
 
 ```bash
-CONSTITUTION_PROFILE_ROOT=/path/to/project/.specify/presets python3 -m unittest discover -s tests -p test_routing.py
+source_dir="$PWD"
+cd /path/to/project
+CONSTITUTION_PROFILE_ROOT="$PWD/.specify/presets" python3 -m unittest discover -s "$source_dir/tests" -p test_routing.py
 ```
