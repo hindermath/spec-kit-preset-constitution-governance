@@ -27,7 +27,9 @@ class RoutingTests(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("CONSTITUTION_PROFILE_ROOT"), "requires installed 15-preset profile")
     def test_installed_profile_with_real_runner(self):
         # Use the installed consumer with a disposable copy of catalog data only.
-        installed = Path(os.environ["CONSTITUTION_PROFILE_ROOT"]).resolve(strict=True)
+        installed = Path.cwd() / ".specify" / "presets"
+        self.assertEqual(os.environ["CONSTITUTION_PROFILE_ROOT"], str(installed))
+        self.assertEqual(installed.resolve(strict=True), installed)
         catalogs = list(installed.glob("*/model-routing.json"))
         self.assertEqual(len(catalogs), 15)
         runner = installed / "autonomous-run-governance/scripts/invoke-autonomous-model-phase.ps1"

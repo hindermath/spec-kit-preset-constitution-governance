@@ -1,7 +1,7 @@
 # Sicherheits-Anwendbarkeit / Security applicability
 
-Stand: 2026-12-13. Gegenstand ist das lokale, verteilbare Spec-Kit-Preset
-`constitution-governance` v0.1.3, kein bereitgestellter Webdienst.
+Stand: 2026-12-18. Gegenstand ist das lokale, verteilbare Spec-Kit-Preset
+`constitution-governance` v0.1.4, kein bereitgestellter Webdienst.
 
 | Standard / framework | Einstufung / disposition | Nachweis / evidence |
 |---|---|---|

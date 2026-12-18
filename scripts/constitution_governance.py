@@ -482,19 +482,20 @@ def verify_registration(repo, level0_root, workspace_root, obj):
             validated_upstream = git_value(repo, "remote", "get-url", "upstream")
             if not isinstance(upstream, str) or not upstream or validated_upstream != upstream:
                 fail("fork upstream differs from approved context", "NeedsClarification")
-    parent_path = Path(obj["parent"]["path"])
+    declared_parent = Path(obj["parent"]["path"])
+    parent_path = (level0_root if obj["level"] == 1 else repo.parent) / ROOT
     parent_row = None
     validated_parent_origin = None
     if obj["level"] == 1:
-        if parent_path != level0_root / ROOT:
+        if declared_parent != parent_path:
             fail("Level-1 parent must be selected Level-0 constitution", "NeedsClarification")
         parent_identity = trusted_root_identity(parent_path.parent)
     else:
         parent_rel = str(Path(row["path"]).parent)
         parent_rows = [item for item in entries if isinstance(item, dict) and item.get("path") == parent_rel
                        and item.get("level") == 1 and item.get("active") is True]
-        expected_parent = workspace_root / parent_rel
-        if len(parent_rows) != 1 or parent_path != expected_parent / ROOT or repo.parent != expected_parent:
+        expected_parent = repo.parent
+        if len(parent_rows) != 1 or declared_parent != parent_path or workspace_root / parent_rel != expected_parent:
             fail("Level-2 parent is not its registered Level-1 repository", "NeedsClarification")
         parent_identity = trusted_root_identity(expected_parent)
         if Path(git_value(expected_parent, "rev-parse", "--show-toplevel")).resolve() != expected_parent.resolve():
@@ -549,17 +550,18 @@ def context_from(path, repo, level0_root, workspace_root=None):
             fail("absolute parent path required", "NeedsClarification")
         if not SHA.fullmatch(str(parent.get("sha256", ""))) or not COMMIT.fullmatch(str(parent.get("commit", ""))):
             fail("parent hash and commit required", "NeedsClarification")
-        parent_path = Path(parent["path"])
-        if parent_path.name != "constitution.md" or has_link_component(parent_path):
-            fail("parent path traverses a symlink")
         obj["verifiedRegistration"] = verify_registration(repo, level0_root, workspace_root, obj)
+        parent_path = (level0_root if obj["level"] == 1 else repo.parent) / ROOT
+        if has_link_component(parent_path):
+            fail("parent path traverses a symlink")
         parent_bytes = safe_file(parent_path)
         if parent_bytes is None or digest(parent_bytes) != parent["sha256"]:
             fail("parent bytes do not match bound hash")
         try:
-            head = subprocess.run([git_executable(), "-C", str(parent_path.parent), "rev-parse", "HEAD"],
-                                  text=True, capture_output=True, check=True).stdout.strip()
-            tracked = committed_bytes(parent_path.parent, "constitution.md", parent["commit"])
+            head = git_value(parent_path.parent, "rev-parse", "HEAD")
+            if head != parent["commit"]:
+                fail("parent HEAD or committed bytes do not match binding")
+            tracked = committed_bytes(parent_path.parent, "constitution.md", head)
         except (OSError, subprocess.CalledProcessError):
             fail("parent commit is not available in its repository")
         if head != parent["commit"] or not matches_committed(parent_bytes, tracked):
@@ -1111,17 +1113,8 @@ def _close_windows_handle(handle):
 
 def _pin_windows_validation_roots(repo, context_path, level0_root, workspace_root):
     paths = [repo, level0_root, workspace_root]
-    context = safe_file(context_path, MAX_CONTEXT)
-    if context is not None:
-        try:
-            parsed = json.loads(context)
-            parent = parsed.get("parent") if isinstance(parsed, dict) else None
-            if isinstance(parent, dict) and isinstance(parent.get("path"), str):
-                parent_path = Path(parent["path"])
-                if parent_path.is_absolute() and parent_path.parent.is_dir():
-                    paths.append(parent_path.parent)
-        except (ValueError, TypeError):
-            pass
+    # The ancestry loop already pins repo.parent. Level 1 uses level0_root.
+    # Never open a directory supplied by unverified context JSON.
     handles = []
     seen = set()
     try:
@@ -1336,7 +1329,7 @@ def main():
                     fail("approved preview binding mismatch")
                 if args.operation == "update" and args.expected_sha256 != digest(root):
                     fail("current constitution hash mismatch")
-                if ctx["level"] > 0 and digest(safe_file(Path(ctx["parent"]["path"]))) != ctx["parent"]["sha256"]:
+                if ctx["level"] > 0 and digest(safe_file((args.level0_root if ctx["level"] == 1 else repo.parent) / ROOT)) != ctx["parent"]["sha256"]:
                     fail("parent changed before apply")
                 payload = candidate.rstrip(b"\n") + b"\n\n" + marker(ctx)
                 def preflight():
