@@ -1,4 +1,4 @@
-.TH CONSTITUTION-GOVERNANCE 1 "2026-12-18" "v0.1.4" "Constitution Governance"
+.TH CONSTITUTION-GOVERNANCE 1 "2026-12-18" "v0.1.5" "Constitution Governance"
 .SH NAME
 constitution-governance \- create, review, update and inspect a bound constitution pair
 .SH SYNOPSIS
@@ -35,7 +35,9 @@ inline code spans. Windows apply rejects directories with lower-trust
 write ACLs and verifies rollback from in-memory originals. Normative links,
 reference definitions, tab indentation and strikethrough require clarification.
 Both platforms invoke only an absolute trusted Git installation; operators
-with a custom install may set CONSTITUTION_GIT to its executable path. The release SBOM builder runs
+may select an allowed path with CONSTITUTION_GIT. POSIX accepts /usr/bin/git,
+/usr/local/bin/git or /opt/homebrew/bin/git. Windows accepts Git cmd or bin
+under C:/Program Files or C:/Program Files (x86). Symlinks remain forbidden. The release SBOM builder runs
 only on the POSIX release runner.
 .SH EXIT STATUS
 0 means Pass; 1 means Blocked or NeedsClarification. JSON schemaVersion 1.0
