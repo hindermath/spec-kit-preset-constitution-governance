@@ -160,7 +160,8 @@ class ConstitutionTests(unittest.TestCase):
             self.assertEqual(self.run_engine("update", *bad)[1]["result"], "Blocked")
         _, result = self.run_engine("update", *apply)
         self.assertEqual(result["result"], "Pass", result)
-        self.assertEqual(result["changedPaths"], ["constitution.md", ".specify/memory/constitution.md"])
+        self.assertEqual(result["changedPaths"],
+                         ["constitution.md", str(Path(".specify/memory/constitution.md"))])
         self.assertEqual(self.run_engine("status")[1]["result"], "Pass")
         self.assertEqual(self.run_engine("review")[1]["result"], "Pass")
         self.assertEqual(self.run_engine("update", *apply)[1]["result"], "Blocked")
