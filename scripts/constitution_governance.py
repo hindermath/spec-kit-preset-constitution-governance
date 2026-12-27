@@ -483,7 +483,7 @@ def verify_registration(repo, level0_root, workspace_root, obj):
     local = obj["repositoryMode"] == "LocalRegistered"
     revision = git_value(level0_root, "rev-parse", "HEAD")
     if local and (revision != obj.get("registryCommit") or
-                  Path(git_value(level0_root, "rev-parse", "--show-toplevel")).resolve() != level0_root):
+                  Path(git_value(level0_root, "rev-parse", "--show-toplevel")).resolve() != level0_root.resolve()):
         fail("trusted registry root or commit differs", "NeedsClarification")
     if not matches_committed(registry_bytes, committed_bytes(level0_root, relative.as_posix(), revision, limit=MIB)):
         fail("Level-0 registry has uncommitted changes", "NeedsClarification")
