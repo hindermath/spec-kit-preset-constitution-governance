@@ -53,3 +53,19 @@ remain mandatory. Repeat review and approval on drift. Prepared and manually
 registered projects follow the same checks. Never infer this mode from a
 missing remote. Forks use `ExternalRegistered` with verified `origin` and
 `upstream`.
+
+## Frühe Bestandsaufnahme / Early inventory
+
+DE: Vor der Planung beide Verfassungsdateien, Herkunft, Elternbindung und konkurrierende
+Schreibwege lesend prüfen. Ohne Dateien Erstellung vorschlagen. Bei nur einer Datei,
+unterschiedlichen Bytes oder ungeklärter Vererbung mit `NeedsClarification` anhalten. Zwei
+gleiche geerbte Kopien ohne gültige lokale Bindung sind Übernahmekandidaten. Für
+`AdoptLegacy` Entwurf und Hash separat bestätigen lassen. Gültig gebundene Paare regulär
+prüfen. Keine automatische Übernahme oder Versionierung.
+
+EN: Before planning inspect both constitution files, provenance, parent binding and
+competing writers read-only. If both are absent propose creation. Stop with
+`NeedsClarification` for a single copy, differing bytes or unclear inheritance. Two
+identical inherited copies without valid local binding are adoption candidates. Require
+separate confirmation of preview and digest for `AdoptLegacy`. Review valid bound pairs
+normally. Never infer adoption or versioning rights.
