@@ -516,7 +516,7 @@ class ConstitutionTests(unittest.TestCase):
             module.write_sbom(b"safe\n")
             with self.assertRaises(FileExistsError):
                 module.write_sbom(b"replacement\n")
-        output = self.repo / "dist/constitution-governance-v0.2.0.spdx.json"
+        output = self.repo / "dist/constitution-governance-v0.2.1.spdx.json"
         self.assertEqual(output.read_bytes(), b"safe\n")
         self.assertEqual(output.stat().st_mode & 0o777, 0o600)
 
@@ -978,13 +978,13 @@ class ConstitutionTests(unittest.TestCase):
         self.assertIn("  publish:", workflow)
         self.assertIn("needs: build", workflow)
         self.assertIn("git archive --format=zip", workflow)
-        self.assertIn('cmp "$RUNNER_TEMP/constitution-governance-v0.2.0.zip"', workflow)
+        self.assertIn('cmp "$RUNNER_TEMP/constitution-governance-v0.2.1.zip"', workflow)
         publish = workflow.split("  publish:\n", 1)[1]
         self.assertNotIn("python scripts/build_release_evidence.py", publish)
         self.assertIn("python -I -", publish)
         self.assertIn('cd "$RUNNER_TEMP"', publish)
         self.assertNotIn("dist/*", publish)
-        self.assertIn("tags: ['v0.2.0']", workflow)
+        self.assertIn("tags: ['v0.2.1']", workflow)
         self.assertIn("assert sbom ==", publish)
         self.assertIn('read_bytes() == checksums', publish)
         self.assertIn('test "$actual_files" = "$expected_files"', publish)
