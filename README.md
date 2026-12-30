@@ -1,4 +1,32 @@
-# Constitution Governance / Verfassungs-Governance
+# Constitution Governance
+
+<!-- current-package: 0.2.1 -->
+
+[Anleitung auf Deutsch](docs/user-guide.md) · [English overview](README.EN.md) · [English guide](docs/user-guide.EN.md)
+
+Erstelle oder prüfe die verbindlichen Regeln eines Projekts.
+
+<a id="preset-start"></a>
+
+## Einstieg / Getting started
+
+**v0.2.1** · Spec Kit `>=0.8.3` · Priorität / Priority **5**
+
+1. Öffne den Hauptordner deines Spec-Kit-Projekts mit `.specify`. Prüfe den Pfad mit `Get-Location` in PowerShell 7 oder `pwd` in Bash.
+2. Prüfe mit `specify preset list`, was bereits installiert ist. Wenn das Preset aufgelistet ist, vergleiche die Ausgabe von `specify preset info constitution-governance` mit der [Paketbeschreibung](preset.yml). Kläre vor dem Schreiben die Projektebene, die Registrierung und die übergeordneten Regeln.
+3. Fehlt das Preset, prüfe die Voraussetzungen und das freigegebene Archiv vor der [Installation](#preset-install). Ist es vorhanden, beginne mit dem [Beispiel](docs/user-guide.md#example).
+
+[Veröffentlichung](https://github.com/hindermath/spec-kit-preset-constitution-governance/releases/tag/v0.2.1)
+
+**English**
+
+Create or check the rules that a project must follow. Start in the project folder containing `.specify`. Check `specify preset list` before installing. Confirm the project level, registration and parent rules before writing. [Follow the English instructions](README.EN.md) or [try the example](docs/user-guide.EN.md#example).
+
+## Technische Referenz / Technical reference
+
+Versionsangaben zu früheren Änderungen gelten für den jeweils genannten Stand. Das Paket und die installierte Version können voneinander abweichen.
+
+Earlier changes apply to the versions named there. Your installation may differ from this package.
 
 Spec Kit Preset v0.2.1 fuer die Erstellung und Pflege von Verfassungen in
 Level-0-, Level-1- und Level-2-Repositories. Es funktioniert auch nach der
@@ -103,6 +131,8 @@ frontier reasoning role. Autonomous Run Governance can validate the full
 catalog before execution. The four command roles are unchanged, including
 the script-only status command.
 
+<a id="preset-install"></a>
+
 ## Installation / Installation
 
 ```bash
@@ -112,8 +142,10 @@ specify preset info constitution-governance
 specify preset resolve constitution-governance-draft
 ```
 
-The tag URL becomes valid only after the release. During development, install
-from an isolated source checkout or its candidate archive.
+Entwicklung in einer isolierten Quellkopie bleibt eine eigene Variante.
+
+For development, use a separate isolated source checkout.
+
 Der optionale lokale Secret-Scan-Hook wird mit `git config core.hooksPath
 .githooks` aktiviert und benoetigt `gitleaks`. / Enable the optional local
 secret-scan hook with the same command; it requires `gitleaks`.
@@ -126,8 +158,9 @@ secret-scan hook with the same command; it requires `gitleaks`.
    `--level0-root /abs/level0` und den vertrauenswuerdigen gemeinsamen
    Repository-Root als `--workspace-root /abs/workspace` separat angeben.
    Der Validator verlangt den exakten Registry-Pfad und gleicht
-   Registry-Zeile, Git-Commit, Repository-Pfad und `origin` ab; bei Forks
-   auch `upstream`. Der Level-0-Klon wird vom Bediener gewaehlt, nicht aus
+   Registry-Zeile, Git-Commit und Repository-Pfad ab. Bei `ExternalRegistered` prüft er auch
+   `origin`, bei Forks zusätzlich `upstream`. Für `LocalRegistered` gelten
+   die oben beschriebenen Prüfungen ohne Remote. Der Level-0-Klon wird vom Bediener gewaehlt, nicht aus
    der Projekt-Kontextdatei uebernommen. Die Registry liegt unter
    `scripts/config/agentic-workspace-fleet.json`.
 2. Die Addenda der installierten Presets mit `specify preset resolve
@@ -142,7 +175,7 @@ secret-scan hook with the same command; it requires `gitleaks`.
    --approved-preview-sha256 VORSCHAU_HASH` ausfuehren. Der zweite Hash aus
    `approvalSha256` bindet Zielrepository, Operation, beide Ausgangsdateien,
    Kontext, Parent, Registry und Addenda der Vorschau.
-   Auf Windows `pwsh -File scripts/constitution-governance.ps1` mit denselben
+   Auf Windows `pwsh -File .specify/presets/constitution-governance/scripts/constitution-governance.ps1` mit denselben
    Argumenten nutzen.
 6. `status` und `review` lesen; Update erfordert zusaetzlich
    `--expected-sha256` des aktuellen Root-Dokuments und eine hoehere Version.
@@ -153,8 +186,8 @@ and Review. Update additionally requires the existing root hash and a version
 increase. The preview hash binds the target repository, operation, current pair,
 context, parent and addenda. For Levels 1 and 2, select a trusted Level-0 checkout separately;
 its committed fleet registry and the separately selected workspace root bind
-the exact repository path, origin and fork
-upstream. The scripts do not invoke the core constitution command.*
+the exact repository path. ExternalRegistered also requires origin and, for forks,
+upstream. LocalRegistered uses the checks above without a remote. The scripts do not invoke the core constitution command.*
 
 ## Ergebnis / Result
 
