@@ -1,6 +1,6 @@
 # Constitution Governance
 
-<!-- current-package: 0.2.0 -->
+<!-- current-package: 0.2.1 -->
 
 [Anleitung auf Deutsch](docs/user-guide.md) · [English overview](README.EN.md) · [English guide](docs/user-guide.EN.md)
 
@@ -10,13 +10,13 @@ Erstelle oder prüfe die verbindlichen Regeln eines Projekts.
 
 ## Einstieg / Getting started
 
-**v0.2.0** · Spec Kit `>=0.8.3` · Priorität / Priority **5**
+**v0.2.1** · Spec Kit `>=0.8.3` · Priorität / Priority **5**
 
 1. Öffne den Hauptordner deines Spec-Kit-Projekts mit `.specify`. Prüfe den Pfad mit `Get-Location` in PowerShell 7 oder `pwd` in Bash.
 2. Prüfe mit `specify preset list`, was bereits installiert ist. Wenn das Preset aufgelistet ist, vergleiche die Ausgabe von `specify preset info constitution-governance` mit der [Paketbeschreibung](preset.yml). Kläre vor dem Schreiben die Projektebene, die Registrierung und die übergeordneten Regeln.
 3. Fehlt das Preset, prüfe die Voraussetzungen und das freigegebene Archiv vor der [Installation](#preset-install). Ist es vorhanden, beginne mit dem [Beispiel](docs/user-guide.md#example).
 
-[Veröffentlichung](https://github.com/hindermath/spec-kit-preset-constitution-governance/releases/tag/v0.2.0)
+[Veröffentlichung](https://github.com/hindermath/spec-kit-preset-constitution-governance/releases/tag/v0.2.1)
 
 **English**
 
@@ -28,12 +28,12 @@ Versionsangaben zu früheren Änderungen gelten für den jeweils genannten Stand
 
 Earlier changes apply to the versions named there. Your installation may differ from this package.
 
-Spec Kit Preset v0.2.0 fuer die Erstellung und Pflege von Verfassungen in
+Spec Kit Preset v0.2.1 fuer die Erstellung und Pflege von Verfassungen in
 Level-0-, Level-1- und Level-2-Repositories. Es funktioniert auch nach der
 Registrierung eines extern erstellten Git-Repositories oder Forks. Der
 vorhandene Spec-Kit-Befehl `speckit.constitution` ist keine Voraussetzung.
 
-*Spec Kit preset v0.2.0 for creating and maintaining Level 0, 1 and 2
+*Spec Kit preset v0.2.1 for creating and maintaining Level 0, 1 and 2
 constitutions, including registered external Git repositories and forks. It
 does not require the core `speckit.constitution` command.*
 
@@ -136,7 +136,7 @@ the script-only status command.
 ## Installation / Installation
 
 ```bash
-specify preset add --from https://github.com/hindermath/spec-kit-preset-constitution-governance/archive/refs/tags/v0.2.0.zip --priority 5
+specify preset add --from https://github.com/hindermath/spec-kit-preset-constitution-governance/archive/refs/tags/v0.2.1.zip --priority 5
 specify preset list
 specify preset info constitution-governance
 specify preset resolve constitution-governance-draft
