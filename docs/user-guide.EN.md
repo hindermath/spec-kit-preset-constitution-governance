@@ -1,10 +1,10 @@
 # Constitution Governance – User guide
 
-<!-- current-package: 0.2.1 -->
+<!-- current-package: 0.2.2 -->
 
 [Deutsch](user-guide.md) · [English overview](../README.EN.md) · [Technical reference](../README.md)
 
-**v0.2.1** · [Release](https://github.com/hindermath/spec-kit-preset-constitution-governance/releases/tag/v0.2.1)
+**v0.2.2** · [Release](https://github.com/hindermath/spec-kit-preset-constitution-governance/releases)
 
 [Start](#start) · [Example](#example) · [Terms](#terms) · [Roles](#routing) · [Troubleshooting](#help) · [Sources](#references)
 
@@ -27,7 +27,7 @@ specify preset info constitution-governance
 specify preset resolve constitution-governance-draft
 ~~~
 
-Expect `info` to show `constitution-governance` at v0.2.1. `resolve` shows which source provides the template. Check that source before use. If it differs, check the project profile first.
+Expect `info` to show `constitution-governance` at v0.2.2. `resolve` shows which source provides the template. Check that source before use. If it differs, check the project profile first.
 
 <a id="example"></a>
 
